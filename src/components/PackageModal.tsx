@@ -21,6 +21,9 @@ const PackageModal = ({ isOpen, onClose, package: packageItem, setPackages }: Pa
     arabicImgUrl: "",
     arabicImages: [],
     enableArabicEdition: false,
+    enableOutlet: false,
+    outletDiscountPercent: 30,
+    outletImages: [],
     mobMainImage: "",
     mobImages: [],
     price: 0,
@@ -199,6 +202,9 @@ const PackageModal = ({ isOpen, onClose, package: packageItem, setPackages }: Pa
         arabicImgUrl: packageItem.arabicImgUrl || packageItem.translations?.ar?.imgUrl || "",
         arabicImages: packageItem.arabicImages || packageItem.translations?.ar?.images || [],
         enableArabicEdition: packageItem.enableArabicEdition ?? (packageItem.slug === "GehazBestiePlanner" || packageItem.name?.toLowerCase().includes("gehaz")),
+        enableOutlet: packageItem.enableOutlet ?? false,
+        outletDiscountPercent: packageItem.outletDiscountPercent ?? 30,
+        outletImages: packageItem.outletImages || [],
         mobMainImage: packageItem.mobMainImage || "",
         mobImages: packageItem.mobImages || [],
         price: packageItem.price,
@@ -750,6 +756,22 @@ const PackageModal = ({ isOpen, onClose, package: packageItem, setPackages }: Pa
     }));
   };
 
+  const addOutletImage = (url: string) => {
+    if (url.trim()) {
+      setFormData(prev => ({
+        ...prev,
+        outletImages: [...(prev.outletImages || []), url.trim()]
+      }));
+    }
+  };
+
+  const removeOutletImage = (index: number) => {
+    setFormData(prev => ({
+      ...prev,
+      outletImages: (prev.outletImages || []).filter((_, i) => i !== index)
+    }));
+  };
+
   // Support card handlers
   const addSupportCard = () => {
     if (newSupportCard.title.trim() && newSupportCard.imagePath.trim()) {
@@ -1132,6 +1154,92 @@ const PackageModal = ({ isOpen, onClose, package: packageItem, setPackages }: Pa
                       if (res && res.length > 0) {
                         res.forEach(file => {
                           addArabicImage(file.url);
+                        });
+                      }
+                    }}
+                    onUploadError={(error: Error) => {
+                      console.error("Upload error:", error);
+                      alert(`ERROR! ${error.message}`);
+                    }}
+                    className="mt-2 bg-primary w-fit rounded-md px-2 text-white"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Outlet Option (English Edition Only) */}
+          <div className="p-4 border border-emerald-600/30 rounded-lg bg-emerald-50/40 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <label className="block text-sm font-bold text-primary">
+                  Enable Outlet Option — English Edition Only (أوتلت للنسخة الإنجليزية)
+                </label>
+                <p className="text-xs text-primary/70">
+                  Shows a Brand New vs Outlet (Ready to ship) toggle under Planner Edition when English is selected, applying the discount and swapping to Outlet photos.
+                </p>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formData.enableOutlet ?? false}
+                  onChange={(e) => setFormData(prev => ({ ...prev, enableOutlet: e.target.checked }))}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
+              </label>
+            </div>
+
+            {formData.enableOutlet && (
+              <div className="space-y-4 pt-3 border-t border-emerald-600/20">
+                <div className="max-w-xs">
+                  <label className="block text-sm font-medium text-primary mb-1">
+                    Outlet Discount Percentage (%)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={formData.outletDiscountPercent ?? 30}
+                    onChange={(e) =>
+                      setFormData(prev => ({
+                        ...prev,
+                        outletDiscountPercent: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                      }))
+                    }
+                    className="w-full px-3 py-2 border border-primary/40 rounded-md bg-white text-primary"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-primary mb-1">
+                    Outlet Sample Images (صور عيوب الأوتلت الحقيقية)
+                  </label>
+                  <div className="flex flex-wrap gap-2 mb-2">
+                    {(formData.outletImages || []).map((image, index) => (
+                      <div key={index} className="relative w-24 h-24 border border-primary/50 rounded overflow-hidden">
+                        <img
+                          src={image}
+                          alt={`Outlet Image ${index + 1}`}
+                          className="w-full h-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => removeOutletImage(index)}
+                          className="absolute top-1 right-1 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs"
+                          title="Remove Outlet Image"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <UploadButton
+                    endpoint="mediaUploader"
+                    onClientUploadComplete={(res) => {
+                      if (res && res.length > 0) {
+                        res.forEach(file => {
+                          addOutletImage(file.url);
                         });
                       }
                     }}

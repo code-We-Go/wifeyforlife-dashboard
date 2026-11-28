@@ -88,6 +88,9 @@ export interface Ipackage {
   arabicImgUrl?: string;
   arabicImages?: string[];
   enableArabicEdition?: boolean;
+  enableOutlet?: boolean;
+  outletDiscountPercent?: number;
+  outletImages?: string[];
   mobMainImage?: string;
   mobImages?: string[];
   price: number;

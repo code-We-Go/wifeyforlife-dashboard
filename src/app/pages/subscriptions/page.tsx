@@ -65,6 +65,7 @@ interface Subscription {
   pickupFromBazar?: boolean;
   edition?: "ar" | "en";
   editionName?: string;
+  isOutlet?: boolean;
   process?: "upgrade" | "renew" | "new";
 }
 
@@ -1074,6 +1075,11 @@ const SubscriptionsPage = () => {
                         {(sub.edition || sub.editionName) && (
                           <span className="inline-block rounded-full bg-pink-50 px-2 py-0.5 text-[11px] font-bold text-pink-700 border border-pink-200">
                             📖 {sub.editionName || (sub.edition === "ar" ? "النسخة العربية" : "English Edition")}
+                          </span>
+                        )}
+                        {sub.isOutlet && (
+                          <span className="inline-block rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 border border-emerald-200">
+                            ⚡ Outlet Copy
                           </span>
                         )}
                       </div>
