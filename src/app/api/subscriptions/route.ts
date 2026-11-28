@@ -247,6 +247,11 @@ export async function POST(request: Request) {
       }
     }
 
+    // Upgrade & renew only unlock digital features (no physical planner delivery)
+    if (!body.status && (body.process === "upgrade" || body.process === "renew")) {
+      body.status = "delivered";
+    }
+
     // You can add more fields here if needed
     console.log(JSON.stringify(body));
     const newSubscription = await subscriptionsModel.create(body);

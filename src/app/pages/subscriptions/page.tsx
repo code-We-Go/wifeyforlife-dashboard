@@ -65,6 +65,7 @@ interface Subscription {
   pickupFromBazar?: boolean;
   edition?: "ar" | "en";
   editionName?: string;
+  process?: "upgrade" | "renew" | "new";
 }
 
 interface SubSubscription {
@@ -1126,6 +1127,16 @@ const SubscriptionsPage = () => {
                         <option value="cancelled">Cancelled</option>
                         <option value="returned">Returned</option>
                       </select>
+                      {sub.process === "upgrade" && (
+                        <span className="mt-1 block w-fit rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 border border-indigo-200">
+                          Upgrade
+                        </span>
+                      )}
+                      {sub.process === "renew" && (
+                        <span className="mt-1 block w-fit rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-bold text-teal-700 border border-teal-200">
+                          Renew
+                        </span>
+                      )}
                       {sub.cart && sub.cart.length > 0 && (
                         <span className="ml-1 text-[10px] text-primary font-bold block mt-1">
                           +{sub.cart.length} items
