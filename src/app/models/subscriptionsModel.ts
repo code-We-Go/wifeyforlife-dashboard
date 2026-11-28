@@ -110,6 +110,7 @@ const SubscriptionSchema = new Schema(
     instapayReciept: { type: String, required: false },
     edition: { type: String, enum: ["ar", "en", ""], required: false },
     editionName: { type: String, required: false },
+    deliveryPromiseDate: { type: String, required: false },
     cost: { type: Number, required: false },
     shipping: { type: Number, required: false },
     currency: { type: String, required: false },
