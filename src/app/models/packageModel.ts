@@ -112,6 +112,37 @@ const PackageSchema = new Schema(
       type: [{ type: mongoose.Schema.Types.ObjectId, ref: "products" }],
       default: [],
     },
+    inventoryComponents: {
+      type: [
+        {
+          productId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "products",
+            required: true,
+          },
+          variantName: { type: String, required: false },
+          attributeName: { type: String, required: false },
+          quantity: { type: Number, required: true, min: 1, default: 1 },
+          edition: {
+            type: String,
+            enum: ["all", "ar", "en"],
+            default: "all",
+          },
+          onlyWhenGift: { type: Boolean, default: false },
+          outletMode: {
+            type: String,
+            enum: ["all", "outlet_only", "standard_only"],
+            default: "all",
+          },
+          onlyOnProcess: {
+            type: [String],
+            enum: ["new", "renew", "upgrade"],
+            default: ["new"],
+          },
+        },
+      ],
+      default: [],
+    },
         subSubscriptionSlots: {
       type: [
         {

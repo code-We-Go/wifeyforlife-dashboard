@@ -111,6 +111,7 @@ export interface Ipackage {
   packagePartners: string[];
   accessAllPartners: boolean;
   packageProducts?: string[];
+  inventoryComponents?: PackageInventoryComponent[];
   subSubscriptionSlots?: SubSubscriptionSlot[];
   badgeLabel?: string;
   calloutBadge?: string;
@@ -275,11 +276,34 @@ export type attribute = {
   name: string;
   stock: number;
   price?: number;
+  sku?: string;
+  lowStockThreshold?: number | null;
+  lowStockAlertSent?: boolean;
+  outOfStockAlertSent?: boolean;
+  lastLowStockAlertAt?: string | Date;
   translations?: {
     ar?: {
       name?: string;
     };
   };
+};
+
+export type BundleComponent = {
+  productId: string;
+  variantName?: string;
+  attributeName?: string;
+  quantity: number;
+};
+
+export type PackageInventoryComponent = {
+  productId: string;
+  variantName?: string;
+  attributeName?: string;
+  quantity: number;
+  edition?: "all" | "ar" | "en";
+  onlyWhenGift?: boolean;
+  outletMode?: "all" | "outlet_only" | "standard_only";
+  onlyOnProcess?: ("new" | "renew" | "upgrade")[];
 };
 export type media = {
   url: string;
@@ -337,6 +361,9 @@ export interface Product {
   _id: string;
   title: string;
   description: string;
+  showInShop?: boolean;
+  itemType?: "product" | "packaging" | "planner" | "gift_card" | "addon";
+  bundleComponents?: BundleComponent[];
   price: price;
   comparedPrice: number;
   // subCategoryID: mongoose.Types.ObjectId;

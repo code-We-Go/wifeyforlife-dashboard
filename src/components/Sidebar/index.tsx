@@ -31,6 +31,7 @@ import { RiPsychotherapyLine } from "react-icons/ri";
 import { LuNotebookPen } from "react-icons/lu";
 import { FiKey } from "react-icons/fi";
 
+import { MdOutlineInventory2 } from "react-icons/md";
 import { TfiNotepad } from "react-icons/tfi";
 
 interface SidebarProps {
@@ -93,6 +94,11 @@ const menuGroups = [
         icon: <BsHandbag />,
         label: "Products",
         route: "/pages/products",
+      },
+      {
+        icon: <MdOutlineInventory2 />,
+        label: "Inventory",
+        route: "/pages/inventory",
       },
       {
         icon: <BsShopWindow />,
@@ -333,13 +339,28 @@ const Sidebar = ({ sidebarOpen, setSidebarOpen }: SidebarProps) => {
   const pathname = usePathname();
   const [searchTerm, setSearchTerm] = useState("");
   const [pageName, setPageName] = useLocalStorage("selectedMenu", "dashboard");
+  const [inventoryAlertCount, setInventoryAlertCount] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/inventory/alerts")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && typeof data.count === "number") {
+          setInventoryAlertCount(data.count);
+        }
+      })
+      .catch(() => { });
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
 
   return (
     <ClickOutside onClick={() => setSidebarOpen(false)}>
       <aside
-        className={`fixed left-0 top-0 z-9999 flex h-screen w-72.5 flex-col overflow-y-hidden bg-primary duration-300 ease-linear dark:bg-boxdark lg:translate-x-0 ${
-          sidebarOpen ? "translate-x-0" : "-translate-x-full"
-        }`}
+        className={`fixed left-0 top-0 z-9999 flex h-screen w-72.5 flex-col overflow-y-hidden bg-primary duration-300 ease-linear dark:bg-boxdark lg:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"
+          }`}
       >
         {/* <!-- SIDEBAR HEADER --> */}
         <div className="flex items-center justify-center gap-2 border-b border-white bg-primary px-6 py-5.5 lg:py-6.5">
@@ -402,7 +423,11 @@ const Sidebar = ({ sidebarOpen, setSidebarOpen }: SidebarProps) => {
                     {filteredItems.map((menuItem, menuIndex) => (
                       <SidebarItem
                         key={menuIndex}
-                        item={menuItem}
+                        item={
+                          menuItem.route === "/pages/inventory"
+                            ? { ...menuItem, badge: inventoryAlertCount }
+                            : menuItem
+                        }
                         pageName={pageName}
                         setPageName={setPageName}
                       />

@@ -71,6 +71,9 @@ const OrderSchema = new Schema(
         instapayReciept: { type: String, required: false },
         edition: { type: String, enum: ["ar", "en", ""], required: false },
         editionName: { type: String, required: false },
+        inventoryDeducted: { type: Boolean, default: false },
+        inventoryDeductedAt: { type: Date, required: false },
+        inventoryRestocked: { type: Boolean, default: false },
         createdAt: { type: Date, default: Date.now },
         expiresAt: { type: Date, required: false },
 

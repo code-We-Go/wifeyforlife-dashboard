@@ -44,6 +44,7 @@ const PackageModal = ({ isOpen, onClose, package: packageItem, setPackages }: Pa
     packagePartners: [],
     accessAllPartners: false,
     packageProducts: [],
+    inventoryComponents: [],
     subSubscriptionSlots: [],
     badgeLabel: "",
     calloutBadge: "",
@@ -225,6 +226,7 @@ const PackageModal = ({ isOpen, onClose, package: packageItem, setPackages }: Pa
         packagePartners: packageItem.packagePartners || [],
         accessAllPartners: packageItem.accessAllPartners || false,
         packageProducts: packageItem.packageProducts || [],
+        inventoryComponents: packageItem.inventoryComponents || [],
         subSubscriptionSlots: packageItem.subSubscriptionSlots || [],
         badgeLabel: packageItem.badgeLabel || "",
         calloutBadge: packageItem.calloutBadge || "",
@@ -272,6 +274,7 @@ const PackageModal = ({ isOpen, onClose, package: packageItem, setPackages }: Pa
         packagePartners: [],
         accessAllPartners: false,
         packageProducts: [],
+        inventoryComponents: [],
         subSubscriptionSlots: [],
         badgeLabel: "",
         calloutBadge: "",
@@ -2806,6 +2809,231 @@ const PackageModal = ({ isOpen, onClose, package: packageItem, setPackages }: Pa
                 )}
               </div>
             </div>
+          </div>
+
+          {/* Inventory Components (Consumed on Package Purchase) */}
+          <div className="border border-primary/30 rounded-lg p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <label className="block text-sm font-medium text-primary">
+                  Inventory Components (Deducted on Purchase)
+                </label>
+                <p className="text-xs text-primary/60">
+                  Add any products consumed when this package is bought — both shop products and hidden products (e.g. Box, Gift Card, Planner).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const first = products[0];
+                  const firstVar = first?.variations?.[0];
+                  const firstAttr = firstVar?.attributes?.[0];
+                  setFormData((prev) => ({
+                    ...prev,
+                    inventoryComponents: [
+                      ...(prev.inventoryComponents || []),
+                      {
+                        productId: first?._id || "",
+                        variantName: firstVar?.name || "",
+                        attributeName: firstAttr?.name || "",
+                        quantity: 1,
+                        edition: "all",
+                        onlyWhenGift: false,
+                        outletMode: "all",
+                        onlyOnProcess: ["new"],
+                      },
+                    ],
+                  }));
+                }}
+                className="rounded bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90"
+              >
+                + Add Product
+              </button>
+            </div>
+
+            {(formData.inventoryComponents || []).length === 0 ? (
+              <p className="text-xs text-primary/50 py-2">
+                No inventory components configured yet.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {(formData.inventoryComponents || []).map((comp, idx) => (
+                  <div
+                    key={idx}
+                    className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end rounded border border-primary/20 bg-creamey/40 p-2.5"
+                  >
+                    <div className="md:col-span-5">
+                      <label className="block text-[11px] font-medium text-primary">
+                        Product / Option
+                      </label>
+                      <select
+                        value={`${comp.productId}::${comp.variantName || ""}::${comp.attributeName || ""}`}
+                        onChange={(e) => {
+                          const [pid, vName, aName] = e.target.value.split("::");
+                          setFormData((prev) => ({
+                            ...prev,
+                            inventoryComponents: (prev.inventoryComponents || []).map(
+                              (item, i) =>
+                                i === idx
+                                  ? {
+                                      ...item,
+                                      productId: pid,
+                                      variantName: vName,
+                                      attributeName: aName,
+                                    }
+                                  : item
+                            ),
+                          }));
+                        }}
+                        className="mt-1 w-full rounded border border-primary/30 bg-white px-2 py-1 text-xs text-primary"
+                      >
+                        <option value="::::">Select product...</option>
+                        {products.flatMap((p) =>
+                          (p.variations || []).flatMap((v) =>
+                            (v.attributes || []).map((a) => (
+                              <option
+                                key={`${p._id}::${v.name}::${a.name}`}
+                                value={`${p._id}::${v.name || ""}::${a.name}`}
+                              >
+                                {p.title} ({v.name ? `${v.name} / ` : ""}
+                                {a.name}) [{p.showInShop === false ? "Hidden" : "In Shop"}] — Stock: {a.stock}
+                              </option>
+                            ))
+                          )
+                        )}
+                      </select>
+                    </div>
+
+                    <div className="md:col-span-1">
+                      <label className="block text-[11px] font-medium text-primary">
+                        Qty
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={comp.quantity || 1}
+                        onChange={(e) =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            inventoryComponents: (prev.inventoryComponents || []).map(
+                              (item, i) =>
+                                i === idx
+                                  ? {
+                                      ...item,
+                                      quantity: Math.max(1, Number(e.target.value) || 1),
+                                    }
+                                  : item
+                            ),
+                          }))
+                        }
+                        className="mt-1 w-full rounded border border-primary/30 bg-white px-2 py-1 text-xs text-primary"
+                      />
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <label className="block text-[11px] font-medium text-primary">
+                        Edition
+                      </label>
+                      <select
+                        value={comp.edition || "all"}
+                        onChange={(e) =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            inventoryComponents: (prev.inventoryComponents || []).map(
+                              (item, i) =>
+                                i === idx
+                                  ? {
+                                      ...item,
+                                      edition: e.target.value as "all" | "ar" | "en",
+                                    }
+                                  : item
+                            ),
+                          }))
+                        }
+                        className="mt-1 w-full rounded border border-primary/30 bg-white px-2 py-1 text-xs text-primary"
+                      >
+                        <option value="all">All</option>
+                        <option value="ar">Arabic (ar)</option>
+                        <option value="en">English (en)</option>
+                      </select>
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <label className="block text-[11px] font-medium text-primary">
+                        Outlet
+                      </label>
+                      <select
+                        value={comp.outletMode || "all"}
+                        onChange={(e) =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            inventoryComponents: (prev.inventoryComponents || []).map(
+                              (item, i) =>
+                                i === idx
+                                  ? {
+                                      ...item,
+                                      outletMode: e.target.value as
+                                        | "all"
+                                        | "outlet_only"
+                                        | "standard_only",
+                                    }
+                                  : item
+                            ),
+                          }))
+                        }
+                        className="mt-1 w-full rounded border border-primary/30 bg-white px-2 py-1 text-xs text-primary"
+                      >
+                        <option value="all">All</option>
+                        <option value="standard_only">Standard</option>
+                        <option value="outlet_only">Outlet</option>
+                      </select>
+                    </div>
+
+                    <div className="md:col-span-1 flex items-center gap-1 pb-1">
+                      <input
+                        id={`pkg-gift-${idx}`}
+                        type="checkbox"
+                        checked={Boolean(comp.onlyWhenGift)}
+                        onChange={(e) =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            inventoryComponents: (prev.inventoryComponents || []).map(
+                              (item, i) =>
+                                i === idx
+                                  ? { ...item, onlyWhenGift: e.target.checked }
+                                  : item
+                            ),
+                          }))
+                        }
+                      />
+                      <label
+                        htmlFor={`pkg-gift-${idx}`}
+                        className="text-[11px] text-primary"
+                      >
+                        Gift
+                      </label>
+                    </div>
+
+                    <div className="md:col-span-1 text-right">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            inventoryComponents: (prev.inventoryComponents || []).filter(
+                              (_, i) => i !== idx
+                            ),
+                          }))
+                        }
+                        className="rounded px-2 py-1 text-xs text-red-600 hover:bg-red-50"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-4">

@@ -1,10 +1,12 @@
 import ordersModel from "@/app/models/ordersModel";
 import mongoose from "mongoose";
 import productsModel from "@/app/models/productsModel";
+import inventoryMovementModel from "@/app/models/inventoryMovementModel";
 import { ConnectDB } from "@/config/db";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import subCategoryModel from "@/app/models/subCategoryModel"; // must import so it's registered
 import categoriesModel from "@/app/models/categoriesModel";
+import { getAuthenticatedAdmin } from "@/lib/adminAuth";
 
 const loadDB = async () => {
   await ConnectDB();
@@ -46,19 +48,104 @@ export async function DELETE(request: Request) {
     return Response.json({ error: error.message }, { status: 500 });
   }
 }
-export async function PUT(request: Request) {
+export async function PUT(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const productID = searchParams.get("productID");
-  console.log("working");
   const req = await request.json();
-  console.log(req);
 
-  console.log("working");
   try {
+    await ConnectDB();
+    const existing: any = productID
+      ? await productsModel.findById(productID).lean()
+      : null;
+
+    // Preserve alert metadata and auto-reset alert flags if stock was raised
+    const stockDiffs: {
+      variantName: string;
+      attributeName: string;
+      previousStock: number;
+      newStock: number;
+    }[] = [];
+
+    if (existing && Array.isArray(req.variations)) {
+      for (const newVar of req.variations) {
+        const oldVar = (existing.variations || []).find(
+          (v: any) => (v.name || "") === (newVar.name || "")
+        );
+        if (!Array.isArray(newVar.attributes)) continue;
+
+        for (const newAttr of newVar.attributes) {
+          const oldAttr = oldVar?.attributes?.find(
+            (a: any) => a.name === newAttr.name
+          );
+          const prevStock = Number(oldAttr?.stock) || 0;
+          const nextStock = Math.max(0, Number(newAttr.stock) || 0);
+
+          // Preserve per-attribute threshold/sku/alert flags if not sent by ProductModal
+          if (newAttr.lowStockThreshold === undefined && oldAttr?.lowStockThreshold !== undefined) {
+            newAttr.lowStockThreshold = oldAttr.lowStockThreshold;
+          }
+          if (newAttr.sku === undefined && oldAttr?.sku !== undefined) {
+            newAttr.sku = oldAttr.sku;
+          }
+          if (newAttr.lastLowStockAlertAt === undefined && oldAttr?.lastLowStockAlertAt !== undefined) {
+            newAttr.lastLowStockAlertAt = oldAttr.lastLowStockAlertAt;
+          }
+
+          const threshold =
+            typeof newAttr.lowStockThreshold === "number"
+              ? newAttr.lowStockThreshold
+              : null;
+
+          newAttr.outOfStockAlertSent =
+            nextStock > 0 ? false : Boolean(oldAttr?.outOfStockAlertSent);
+          newAttr.lowStockAlertSent =
+            threshold === null || nextStock > threshold
+              ? false
+              : Boolean(oldAttr?.lowStockAlertSent);
+
+          if (oldAttr && prevStock !== nextStock) {
+            stockDiffs.push({
+              variantName: newVar.name || "",
+              attributeName: newAttr.name,
+              previousStock: prevStock,
+              newStock: nextStock,
+            });
+          }
+        }
+      }
+    }
+
     const res = await productsModel.findByIdAndUpdate(productID, req, {
       new: true,
       runValidators: true,
     });
+
+    // Log any stock changes made from the Products page into Movement History
+    if (res && stockDiffs.length > 0) {
+      const admin = getAuthenticatedAdmin(request);
+      const performedBy = admin?.username || "admin";
+      await Promise.all(
+        stockDiffs.map((diff) => {
+          const delta = diff.newStock - diff.previousStock;
+          return inventoryMovementModel.create({
+            productId: res._id,
+            productTitle: res.title,
+            variantName: diff.variantName,
+            attributeName: diff.attributeName,
+            type: delta > 0 ? "restock" : "manual_adjustment",
+            delta,
+            previousStock: diff.previousStock,
+            newStock: diff.newStock,
+            soldWhileOutOfStock: false,
+            sourceType: "admin",
+            performedBy,
+            note: "Updated from Products page",
+          });
+        })
+      );
+    }
+
     return NextResponse.json({ data: res }, { status: 200 });
   } catch (error: any) {
     console.log(error.message);

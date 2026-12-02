@@ -82,8 +82,8 @@ const ProductVariant = ({
   // Handle updating an attribute
   const updateAttribute = (
     attrIndex: number,
-    field: "name" | "stock" | "price",
-    value: string | number,
+    field: "name" | "stock" | "price" | "lowStockThreshold",
+    value: string | number | null,
   ) => {
     const updatedAttributes = attributes.map((attr, i) =>
       i === attrIndex ? { ...attr, [field]: value } : attr,
@@ -253,6 +253,27 @@ const ProductVariant = ({
                       attrIndex,
                       "stock",
                       e.target.value === "" ? 0 : parseInt(e.target.value),
+                    )
+                  }
+                  className="w-full border p-2"
+                />
+              </div>
+              <div className="w-24">
+                <label className="block text-xs font-semibold">Alert Below</label>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="Off"
+                  value={
+                    typeof attr.lowStockThreshold === "number"
+                      ? attr.lowStockThreshold
+                      : ""
+                  }
+                  onChange={(e) =>
+                    updateAttribute(
+                      attrIndex,
+                      "lowStockThreshold",
+                      e.target.value === "" ? null : Math.max(0, parseInt(e.target.value) || 0),
                     )
                   }
                   className="w-full border p-2"

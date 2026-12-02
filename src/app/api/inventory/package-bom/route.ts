@@ -1,0 +1,106 @@
+import { NextRequest, NextResponse } from "next/server";
+import mongoose from "mongoose";
+import { ConnectDB } from "@/config/db";
+import packageModel from "@/app/models/packageModel";
+import { getAuthenticatedAdmin } from "@/lib/adminAuth";
+
+const ALLOWED_EDITIONS = new Set(["all", "ar", "en"]);
+const ALLOWED_OUTLET = new Set(["all", "outlet_only", "standard_only"]);
+const ALLOWED_PROCESSES = new Set(["new", "renew", "upgrade"]);
+
+// GET /api/inventory/package-bom — List all packages with their inventoryComponents
+export async function GET(req: NextRequest) {
+  const admin = getAuthenticatedAdmin(req);
+  if (!admin) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  await ConnectDB();
+
+  try {
+    const packages = await packageModel
+      .find({})
+      .select("name slug tier enableArabicEdition enableOutlet inventoryComponents")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return NextResponse.json({ data: packages });
+  } catch (error) {
+    console.error("[GET /api/inventory/package-bom] Error:", error);
+    return NextResponse.json(
+      { error: "Failed to fetch package BOMs" },
+      { status: 500 }
+    );
+  }
+}
+
+// PUT /api/inventory/package-bom — Update inventoryComponents for a package
+export async function PUT(req: NextRequest) {
+  const admin = getAuthenticatedAdmin(req);
+  if (!admin) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  await ConnectDB();
+
+  try {
+    const body = await req.json();
+    const { packageId, inventoryComponents } = body;
+
+    if (!packageId || !mongoose.Types.ObjectId.isValid(String(packageId))) {
+      return NextResponse.json(
+        { error: "Valid packageId is required" },
+        { status: 400 }
+      );
+    }
+
+    if (!Array.isArray(inventoryComponents)) {
+      return NextResponse.json(
+        { error: "inventoryComponents must be an array" },
+        { status: 400 }
+      );
+    }
+
+    const sanitized = inventoryComponents
+      .filter(
+        (c: any) =>
+          c &&
+          c.productId &&
+          mongoose.Types.ObjectId.isValid(String(c.productId))
+      )
+      .map((c: any) => {
+        const processes = Array.isArray(c.onlyOnProcess)
+          ? c.onlyOnProcess.filter((p: string) => ALLOWED_PROCESSES.has(p))
+          : ["new"];
+
+        return {
+          productId: new mongoose.Types.ObjectId(String(c.productId)),
+          variantName: c.variantName ? String(c.variantName) : undefined,
+          attributeName: c.attributeName ? String(c.attributeName) : undefined,
+          quantity: Math.max(1, Math.floor(Number(c.quantity) || 1)),
+          edition: ALLOWED_EDITIONS.has(c.edition) ? c.edition : "all",
+          onlyWhenGift: Boolean(c.onlyWhenGift),
+          outletMode: ALLOWED_OUTLET.has(c.outletMode) ? c.outletMode : "all",
+          onlyOnProcess: processes.length > 0 ? processes : ["new"],
+        };
+      });
+
+    const updated = await packageModel.findByIdAndUpdate(
+      packageId,
+      { $set: { inventoryComponents: sanitized } },
+      { new: true }
+    );
+
+    if (!updated) {
+      return NextResponse.json({ error: "Package not found" }, { status: 404 });
+    }
+
+    return NextResponse.json({ success: true, data: updated });
+  } catch (error) {
+    console.error("[PUT /api/inventory/package-bom] Error:", error);
+    return NextResponse.json(
+      { error: "Failed to update package BOM" },
+      { status: 500 }
+    );
+  }
+}

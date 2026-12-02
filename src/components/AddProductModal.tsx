@@ -50,6 +50,7 @@ const AddProductModal = ({
     productDetails: [],
     productCare: [],
     featured: false,
+    showInShop: true,
     ratings: 0,
     order: 0,
   });
@@ -62,14 +63,15 @@ const AddProductModal = ({
   // Validation function
   const validate = () => {
     const newErrors: any = {};
+    const isInShop = productState.showInShop !== false;
     if (!productState.title) newErrors.title = "Title is required";
-    if (!productState.description)
+    if (isInShop && !productState.description)
       newErrors.description = "Description is required";
-    if (productState.price.local <= 0)
+    if (isInShop && productState.price.local <= 0)
       newErrors.localPrice = "Local price must be greater than 0";
     if (productState.variations.length === 0)
       newErrors.variations = "At least one variation is required";
-    if (!productState.subCategoryID)
+    if (isInShop && !productState.subCategoryID?._id)
       newErrors.subCategory = "Subcategory is required";
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
@@ -137,7 +139,11 @@ const AddProductModal = ({
     if (!validate()) return; // If validation fails, do not submit
 
     try {
-      const res = await axios.post("/api/products", productState);
+      const payload: any = { ...productState };
+      if (!payload.subCategoryID || !payload.subCategoryID._id) {
+        delete payload.subCategoryID;
+      }
+      const res = await axios.post("/api/products", payload);
       if (res.status === 200) {
         Swal.fire({
           background: "#FFFFF",
@@ -288,8 +294,8 @@ const AddProductModal = ({
               </div>
             </div>
 
-            <div className="flex gap-10">
-              <div className="w-1/2">
+            <div className="flex flex-wrap gap-6">
+              <div>
                 <label className="block font-semibold">Featured:</label>
                 <input
                   type="checkbox"
@@ -302,8 +308,28 @@ const AddProductModal = ({
                 )}
               </div>
 
+              <div>
+                <label className="block font-semibold">
+                  Show alone in Shop:
+                </label>
+                <label className="mt-1 inline-flex items-center gap-2 text-xs text-gray-600">
+                  <input
+                    type="checkbox"
+                    checked={productState.showInShop !== false}
+                    onChange={(e) =>
+                      updateField("showInShop", e.target.checked)
+                    }
+                    className="border p-2"
+                  />
+                  <span>
+                    Uncheck for component-only items (e.g. Box, Gift Card) used
+                    inside packages/bundles
+                  </span>
+                </label>
+              </div>
+
               {/* Order */}
-              <div className="w-1/2">
+              <div className="w-40">
                 <label className="block font-semibold">Order:</label>
                 <input
                   type="number"

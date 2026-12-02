@@ -312,8 +312,8 @@ const ProductModal = ({
                 />
               </div>
             </div>
-            <div className="flex gap-10">
-              <div className="w-1/2">
+            <div className="flex flex-wrap gap-6">
+              <div>
                 <label className="block font-semibold">Featured:</label>
                 <input
                   type="checkbox"
@@ -322,8 +322,26 @@ const ProductModal = ({
                   className="border p-2"
                 />
               </div>
+              <div>
+                <label className="block font-semibold">
+                  Show alone in Shop:
+                </label>
+                <label className="mt-1 inline-flex items-center gap-2 text-xs text-gray-600">
+                  <input
+                    type="checkbox"
+                    checked={productState.showInShop !== false}
+                    onChange={(e) =>
+                      updateFeild("showInShop", e.target.checked)
+                    }
+                    className="border p-2"
+                  />
+                  <span>
+                    Uncheck if only consumed inside packages/bundles
+                  </span>
+                </label>
+              </div>
               {/* Order */}
-              <div className="w-1/2">
+              <div className="w-40">
                 <label className="block font-semibold">Order:</label>
                 <input
                   type="number"
