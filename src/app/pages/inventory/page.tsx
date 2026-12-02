@@ -108,6 +108,7 @@ export default function InventoryPage() {
   const [typeFilter, setTypeFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [thresholdDrafts, setThresholdDrafts] = useState<Record<string, string>>({});
+  const [savingThresholdKey, setSavingThresholdKey] = useState<string | null>(null);
 
   // Alerts tab state
   const [alerts, setAlerts] = useState<any[]>([]);
@@ -136,8 +137,8 @@ export default function InventoryPage() {
 
   // Modals
   const [adjustTarget, setAdjustTarget] = useState<InventoryRow | null>(null);
-  const [adjustMode, setAdjustMode] = useState<"delta" | "set">("delta");
-  const [adjustAmount, setAdjustAmount] = useState<string>("10");
+  const [adjustMode, setAdjustMode] = useState<"delta" | "set">("set");
+  const [adjustAmount, setAdjustAmount] = useState<string>("0");
   const [adjustNote, setAdjustNote] = useState<string>("");
   const [submittingAdjust, setSubmittingAdjust] = useState(false);
 
@@ -280,6 +281,7 @@ export default function InventoryPage() {
           ? null
           : Math.max(0, Math.floor(Number(rawVal)));
 
+    setSavingThresholdKey(key);
     try {
       await axios.patch("/api/inventory", {
         productId: row.productId,
@@ -287,28 +289,72 @@ export default function InventoryPage() {
         attributeName: row.attributeName,
         lowStockThreshold: parsed,
       });
-      toast.success("Threshold updated");
-      fetchInventory();
+
+      const nextStatus: "out" | "low" | "ok" =
+        row.stock <= 0
+          ? "out"
+          : parsed !== null && row.stock <= parsed
+            ? "low"
+            : "ok";
+
+      // Update row in-place without reloading the whole table or losing scroll position
+      setRows((prev) =>
+        prev.map((r) =>
+          rowKey(r) === key
+            ? { ...r, lowStockThreshold: parsed, status: nextStatus }
+            : r
+        )
+      );
+
+      if (row.status !== nextStatus) {
+        setSummary((prev) => ({
+          ...prev,
+          lowStockCount: Math.max(
+            0,
+            prev.lowStockCount +
+            (nextStatus === "low" ? 1 : 0) -
+            (row.status === "low" ? 1 : 0)
+          ),
+        }));
+      }
+
       fetchAlerts();
-    } catch (err) {
-      toast.error("Failed to update threshold");
+      toast.success("Alert threshold saved successfully");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to update alert threshold");
+    } finally {
+      setSavingThresholdKey(null);
     }
   };
 
   const handleToggleVisibility = async (row: InventoryRow) => {
+    const nextShowInShop = !row.showInShop;
     try {
       await axios.patch("/api/inventory", {
         productId: row.productId,
-        showInShop: !row.showInShop,
+        showInShop: nextShowInShop,
       });
+
+      setRows((prev) =>
+        prev.map((r) =>
+          r.productId === row.productId ? { ...r, showInShop: nextShowInShop } : r
+        )
+      );
+      setSummary((prev) => ({
+        ...prev,
+        componentOnlyCount: Math.max(
+          0,
+          prev.componentOnlyCount + (nextShowInShop ? -1 : 1)
+        ),
+      }));
+
       toast.success(
-        !row.showInShop
+        nextShowInShop
           ? "Item is now visible in public shop"
           : "Item set to Component-Only (hidden from shop)"
       );
-      fetchInventory();
-    } catch (err) {
-      toast.error("Failed to update visibility");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to update visibility");
     }
   };
 
@@ -317,7 +363,7 @@ export default function InventoryPage() {
     if (!adjustTarget) return;
     setSubmittingAdjust(true);
     try {
-      await axios.post("/api/inventory/adjust", {
+      const res = await axios.post("/api/inventory/adjust", {
         productId: adjustTarget.productId,
         variantName: adjustTarget.variantName,
         attributeName: adjustTarget.attributeName,
@@ -325,13 +371,57 @@ export default function InventoryPage() {
         amount: Number(adjustAmount),
         note: adjustNote,
       });
-      toast.success("Stock updated");
+
+      const updatedStock =
+        typeof res.data?.newStock === "number"
+          ? res.data.newStock
+          : adjustMode === "set"
+            ? Math.max(0, Math.floor(Number(adjustAmount) || 0))
+            : Math.max(0, adjustTarget.stock + Math.floor(Number(adjustAmount) || 0));
+
+      const nextStatus: "out" | "low" | "ok" =
+        updatedStock <= 0
+          ? "out"
+          : adjustTarget.lowStockThreshold !== null &&
+            updatedStock <= adjustTarget.lowStockThreshold
+            ? "low"
+            : "ok";
+
+      const targetKey = rowKey(adjustTarget);
+
+      // Update row in-place without reloading the whole table or losing scroll position
+      setRows((prev) =>
+        prev.map((r) =>
+          rowKey(r) === targetKey
+            ? { ...r, stock: updatedStock, status: nextStatus }
+            : r
+        )
+      );
+
+      if (adjustTarget.status !== nextStatus) {
+        setSummary((prev) => ({
+          ...prev,
+          outOfStockCount: Math.max(
+            0,
+            prev.outOfStockCount +
+            (nextStatus === "out" ? 1 : 0) -
+            (adjustTarget.status === "out" ? 1 : 0)
+          ),
+          lowStockCount: Math.max(
+            0,
+            prev.lowStockCount +
+            (nextStatus === "low" ? 1 : 0) -
+            (adjustTarget.status === "low" ? 1 : 0)
+          ),
+        }));
+      }
+
+      toast.success(`Stock updated to ${updatedStock}`);
       setAdjustTarget(null);
       setAdjustNote("");
-      fetchInventory();
       fetchAlerts();
-    } catch (err) {
-      toast.error("Failed to adjust stock");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to adjust stock");
     } finally {
       setSubmittingAdjust(false);
     }
@@ -611,7 +701,7 @@ export default function InventoryPage() {
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search item title or SKU..."
+                  placeholder="Search item title"
                   className="w-full rounded-lg border border-gray-300 py-2 pl-9 pr-3 text-sm outline-none focus:border-primary"
                 />
               </div>
@@ -743,9 +833,10 @@ export default function InventoryPage() {
                               />
                               <button
                                 onClick={() => handleSaveThreshold(row)}
-                                className="rounded bg-gray-900 px-2 py-1 text-xs font-medium text-white hover:bg-gray-700"
+                                disabled={savingThresholdKey === key}
+                                className="rounded bg-gray-900 px-2 py-1 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-50"
                               >
-                                Save
+                                {savingThresholdKey === key ? "Saving..." : "Save"}
                               </button>
                             </div>
                           </td>
@@ -758,8 +849,8 @@ export default function InventoryPage() {
                             <button
                               onClick={() => {
                                 setAdjustTarget(row);
-                                setAdjustMode("delta");
-                                setAdjustAmount("10");
+                                setAdjustMode("set");
+                                setAdjustAmount(String(row.stock));
                                 setAdjustNote("");
                               }}
                               className="inline-flex items-center gap-1 rounded-lg border border-primary/30 bg-primary/5 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/10"
@@ -841,8 +932,8 @@ export default function InventoryPage() {
                           usedInPackages: a.usedInPackages || [],
                           bundleComponentsCount: 0,
                         });
-                        setAdjustMode("delta");
-                        setAdjustAmount("20");
+                        setAdjustMode("set");
+                        setAdjustAmount(String(a.stock));
                         setAdjustNote("Restock from alert");
                       }}
                       className="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-white hover:opacity-90"
@@ -1020,7 +1111,7 @@ export default function InventoryPage() {
                       </select>
                     </div>
 
-                    <div className="md:col-span-2 flex items-center gap-2 pb-1.5">
+                    {/* <div className="md:col-span-2 flex items-center gap-2 pb-1.5">
                       <input
                         id={`gift-${idx}`}
                         type="checkbox"
@@ -1041,7 +1132,7 @@ export default function InventoryPage() {
                       >
                         Only if Gift
                       </label>
-                    </div>
+                    </div> */}
 
                     <div className="md:col-span-1 text-right">
                       <button
@@ -1248,13 +1339,13 @@ export default function InventoryPage() {
           </form>
         )}
 
-        {/* MODAL: RESTOCK / ADJUST STOCK */}
+        {/* MODAL: UPDATE STOCK */}
         {adjustTarget && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
             <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
               <div className="mb-4 flex items-center justify-between">
                 <h3 className="text-lg font-bold text-gray-900">
-                  Adjust Stock
+                  Update Stock
                 </h3>
                 <button
                   onClick={() => setAdjustTarget(null)}
@@ -1268,41 +1359,16 @@ export default function InventoryPage() {
                 {adjustTarget.variantName
                   ? `${adjustTarget.variantName} / `
                   : ""}
-                {adjustTarget.attributeName}) — Current:{" "}
-                <strong>{adjustTarget.stock}</strong>
+                {adjustTarget.attributeName})
               </p>
               <form onSubmit={handleSubmitAdjust} className="space-y-4">
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAdjustMode("delta")}
-                    className={`flex-1 rounded-lg border py-2 text-xs font-semibold ${adjustMode === "delta"
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-gray-300 text-gray-600"
-                      }`}
-                  >
-                    Add / Subtract (+/-)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAdjustMode("set")}
-                    className={`flex-1 rounded-lg border py-2 text-xs font-semibold ${adjustMode === "set"
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-gray-300 text-gray-600"
-                      }`}
-                  >
-                    Set Exact Stock
-                  </button>
-                </div>
-
                 <div>
                   <label className="block text-xs font-medium text-gray-700">
-                    {adjustMode === "delta"
-                      ? "Quantity change (positive to restock, negative to deduct)"
-                      : "New stock count"}
+                    Current Stock
                   </label>
                   <input
                     type="number"
+                    min={0}
                     required
                     value={adjustAmount}
                     onChange={(e) => setAdjustAmount(e.target.value)}
@@ -1336,7 +1402,7 @@ export default function InventoryPage() {
                     disabled={submittingAdjust}
                     className="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
                   >
-                    {submittingAdjust ? "Saving..." : "Confirm"}
+                    {submittingAdjust ? "Saving..." : "Save"}
                   </button>
                 </div>
               </form>
