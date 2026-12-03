@@ -8,7 +8,8 @@ export function setToken(token: string) {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
-    maxAge: 30 * 60 * 60 * 24 * 7, // 30 days
+    path: '/',
+    maxAge: 30 * 24 * 60 * 60, // 30 days
   });
 }
 

@@ -36,16 +36,16 @@ export async function POST(request: Request) {
       { status: 200 }
     );
 
-    // Set token in cookie with proper configuration
+    // Set token in cookie with proper configuration (matches 30d JWT expiry)
     response.cookies.set({
       name: 'token',
       value: token,
       httpOnly: true,
-      secure: true,
+      secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 30 * 60 * 60 * 24 * 7,  // 30 days
-      domain: process.env.NEXT_PUBLIC_DOMAIN || undefined
+      maxAge: 30 * 24 * 60 * 60, // 30 days
+      domain: process.env.NEXT_PUBLIC_DOMAIN?.trim() || undefined
     });
 
     return response;

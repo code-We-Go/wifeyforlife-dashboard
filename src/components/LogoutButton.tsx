@@ -8,11 +8,12 @@ export default function LogoutButton() {
 
   const handleLogout = async () => {
     try {
-      await axios.post('/api/auth/logout');
-      // Force a hard navigation to login page
-      window.location.href = '/login';
+      await axios.post('/api/auth/logout', {}, { withCredentials: true });
     } catch (error) {
       console.error('Logout error:', error);
+    } finally {
+      // Force a hard navigation to login page
+      window.location.href = '/login';
     }
   };
 

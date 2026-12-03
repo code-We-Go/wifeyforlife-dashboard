@@ -9,18 +9,25 @@ const SidebarItem = ({ item, pageName, setPageName }: any) => {
   const router = useRouter();
   const pathname = usePathname();
 
-  const handleClick = async (e: React.MouseEvent) => {
-    if (item.label === "LOGOUT") {
-      e.preventDefault();
-        try {
-          await axios.post('/api/auth/logout');
-          // Force a hard navigation to login page
-          window.location.href = '/login';
-        } catch (error) {
-          console.error('Logout error:', error);
-        }
-         
+  const isLogout =
+    item.label?.toLowerCase() === "logout" ||
+    item.route === "/api/auth/logout";
 
+  const handleLogout = async () => {
+    try {
+      await axios.post('/api/auth/logout', {}, { withCredentials: true });
+    } catch (error) {
+      console.error('Logout error:', error);
+    } finally {
+      window.location.href = '/login';
+    }
+  };
+
+  const handleClick = (e: React.MouseEvent) => {
+    if (isLogout) {
+      e.preventDefault();
+      handleLogout();
+      return;
     }
 
     const updatedPageName =
@@ -41,6 +48,16 @@ const SidebarItem = ({ item, pageName, setPageName }: any) => {
   return (
     <>
       <li>
+        {isLogout ? (
+          <button
+            type="button"
+            onClick={handleClick}
+            className={`${thirdFont.className} w-full text-left group relative flex items-center gap-2.5 rounded-sm px-4 py-2 font-medium text-white duration-300 ease-in-out hover:text-primary hover:bg-backgroundColor dark:hover:bg-meta-4`}
+          >
+            {item.icon}
+            <span className="flex-1">{item.label}</span>
+          </button>
+        ) : (
         <Link
           href={item.route}
           onClick={handleClick}
@@ -73,6 +90,7 @@ const SidebarItem = ({ item, pageName, setPageName }: any) => {
             </svg>
           )}
         </Link>
+        )}
 
         {item.children && (
           <div
