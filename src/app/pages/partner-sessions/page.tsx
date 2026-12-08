@@ -49,6 +49,8 @@ export interface PartnerSession {
   order?: number;
   featured?: boolean;
   maxCapacity?: number;
+  subscribersOnly?: boolean;
+  allowedSubscriptionPlans?: ("full_gehaz" | "full_wedding")[];
   bookings?: PartnerSessionBooking[];
   variants?: PartnerSessionVariant[];
   meetingLink?: string;
@@ -77,6 +79,8 @@ const emptyForm: PartnerSession = {
   order: 0,
   featured: false,
   maxCapacity: 0,
+  subscribersOnly: false,
+  allowedSubscriptionPlans: [],
   bookings: [],
   variants: [],
   meetingLink: "",
@@ -254,6 +258,10 @@ export default function PartnerSessionsPage() {
       ...session,
       order: session.order ?? 0,
       maxCapacity: session.maxCapacity ?? 0,
+      subscribersOnly: Boolean(session.subscribersOnly),
+      allowedSubscriptionPlans: Array.isArray(session.allowedSubscriptionPlans)
+        ? session.allowedSubscriptionPlans
+        : [],
       variants: session.variants
         ? session.variants.map((v) => ({
           ...v,
@@ -682,6 +690,90 @@ export default function PartnerSessionsPage() {
                 </label>
               </div>
 
+              {/* Subscriber-Only Access Control */}
+              <div className="md:col-span-2 rounded-lg border border-pink-200 bg-pink-50/50 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <label htmlFor="subscribersOnly" className="text-sm font-bold text-gray-900 cursor-pointer">
+                      🔒 Subscribers Only (Bookable by Active Full Subscribers Only)
+                    </label>
+                    <p className="text-xs text-gray-600">
+                      Non-subscribers will still see this session with an exclusive badge, but will be blocked from booking.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    id="subscribersOnly"
+                    checked={Boolean(form.subscribersOnly)}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setForm((f) => ({
+                        ...f,
+                        subscribersOnly: checked,
+                        allowedSubscriptionPlans: checked
+                          ? f.allowedSubscriptionPlans && f.allowedSubscriptionPlans.length > 0
+                            ? f.allowedSubscriptionPlans
+                            : ["full_gehaz", "full_wedding"]
+                          : [],
+                      }));
+                    }}
+                    className="h-4 w-4 accent-primary cursor-pointer"
+                  />
+                </div>
+
+                {form.subscribersOnly && (
+                  <div className="pt-2 border-t border-pink-200">
+                    <p className="text-xs font-semibold text-gray-700 mb-2">
+                      Allowed Subscription Package(s):
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {[
+                        {
+                          key: "full_gehaz",
+                          label: "Full Gehaz Only",
+                          plans: ["full_gehaz"] as ("full_gehaz" | "full_wedding")[],
+                        },
+                        {
+                          key: "full_wedding",
+                          label: "Full Wedding Only",
+                          plans: ["full_wedding"] as ("full_gehaz" | "full_wedding")[],
+                        },
+                        {
+                          key: "both",
+                          label: "Both (Full Gehaz & Full Wedding)",
+                          plans: ["full_gehaz", "full_wedding"] as ("full_gehaz" | "full_wedding")[],
+                        },
+                      ].map((opt) => {
+                        const current = form.allowedSubscriptionPlans || [];
+                        const isSelected =
+                          opt.key === "both"
+                            ? current.includes("full_gehaz") && current.includes("full_wedding")
+                            : current.length === 1 && current[0] === opt.key;
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() =>
+                              setForm((f) => ({
+                                ...f,
+                                allowedSubscriptionPlans: opt.plans,
+                              }))
+                            }
+                            className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-all text-center ${
+                              isSelected
+                                ? "border-primary bg-primary text-white shadow-sm"
+                                : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {/* Variants Section */}
               <div className="md:col-span-2 border-t pt-4">
                 <div className="mb-3 flex items-center justify-between">
@@ -1016,17 +1108,30 @@ export default function PartnerSessionsPage() {
                         </div>
                       </td>
                       <td className="px-3 py-2 text-center">
-                        <button
-                          type="button"
-                          onClick={() => toggleFeatured(s._id, s.featured)}
-                          title="Click to toggle featured"
-                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold transition-all ${s.featured
-                            ? "bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200"
-                            : "bg-gray-100 text-gray-500 hover:bg-gray-200"
-                            }`}
-                        >
-                          {s.featured ? "★ Featured" : "☆ Standard"}
-                        </button>
+                        <div className="flex flex-col items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => toggleFeatured(s._id, s.featured)}
+                            title="Click to toggle featured"
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold transition-all ${s.featured
+                              ? "bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200"
+                              : "bg-gray-100 text-gray-500 hover:bg-gray-200"
+                              }`}
+                          >
+                            {s.featured ? "★ Featured" : "☆ Standard"}
+                          </button>
+                          {s.subscribersOnly && (
+                            <span className="inline-flex items-center rounded-full bg-pink-100 px-2 py-0.5 text-[10px] font-bold text-pink-800 border border-pink-200">
+                              🔒{" "}
+                              {s.allowedSubscriptionPlans?.includes("full_gehaz") &&
+                              s.allowedSubscriptionPlans?.includes("full_wedding")
+                                ? "Full Gehaz & Wedding"
+                                : s.allowedSubscriptionPlans?.includes("full_wedding")
+                                  ? "Full Wedding Only"
+                                  : "Full Gehaz Only"}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3 py-2">
                         <span

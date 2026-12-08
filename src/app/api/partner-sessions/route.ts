@@ -80,11 +80,34 @@ export async function GET(request: Request) {
   }
 }
 
+function normalizeAccessFields(payload: Record<string, any>) {
+  if (payload.subscribersOnly === undefined && payload.allowedSubscriptionPlans === undefined) {
+    return;
+  }
+  const subscribersOnly = Boolean(payload.subscribersOnly);
+  payload.subscribersOnly = subscribersOnly;
+  if (!subscribersOnly) {
+    payload.allowedSubscriptionPlans = [];
+    return;
+  }
+  const raw = Array.isArray(payload.allowedSubscriptionPlans)
+    ? payload.allowedSubscriptionPlans
+    : [];
+  const valid = Array.from(
+    new Set(
+      raw.filter((p: any) => p === "full_gehaz" || p === "full_wedding")
+    )
+  );
+  payload.allowedSubscriptionPlans =
+    valid.length > 0 ? valid : ["full_gehaz", "full_wedding"];
+}
+
 // POST: Create a new partner session
 export async function POST(request: Request) {
   await loadDB();
   try {
     const body = await request.json();
+    normalizeAccessFields(body);
     const session = await PartnerSessionModel.create(body);
     return NextResponse.json({ data: session }, { status: 201 });
   } catch (error: any) {
@@ -108,6 +131,8 @@ export async function PUT(request: Request) {
         { status: 400 },
       );
     }
+
+    normalizeAccessFields(updateData);
 
     const updated = await PartnerSessionModel.findByIdAndUpdate(_id, updateData, {
       new: true,

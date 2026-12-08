@@ -41,6 +41,8 @@ export interface IPartnerSession extends Document {
   order?: number;
   featured?: boolean;
   maxCapacity?: number;
+  subscribersOnly?: boolean;
+  allowedSubscriptionPlans?: ("full_gehaz" | "full_wedding")[];
   bookings?: IPartnerSessionBooking[];
   variants?: IPartnerSessionVariant[];
   meetingLink?: string;
@@ -111,6 +113,12 @@ const PartnerSessionSchema = new Schema<IPartnerSession>(
     order: { type: Number, required: false, default: 0 },
     featured: { type: Boolean, default: false },
     maxCapacity: { type: Number, required: false, default: 0 },
+    subscribersOnly: { type: Boolean, default: false },
+    allowedSubscriptionPlans: {
+      type: [String],
+      enum: ["full_gehaz", "full_wedding"],
+      default: [],
+    },
     bookings: { type: [PartnerSessionBookingSchema], default: [] },
     variants: { type: [PartnerSessionVariantSchema], default: [] },
     meetingLink: { type: String, required: false, default: "" },
