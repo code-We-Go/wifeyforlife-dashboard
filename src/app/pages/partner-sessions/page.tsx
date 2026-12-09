@@ -1108,6 +1108,17 @@ export default function PartnerSessionsPage() {
                         </div>
                       </td>
                       <td className="px-3 py-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => toggleFeatured(s._id, s.featured)}
+                          title="Click to toggle featured"
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold transition-all ${s.featured
+                            ? "bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200"
+                            : "bg-gray-100 text-gray-500 hover:bg-gray-200"
+                            }`}
+                        >
+                          {s.featured ? "★ Featured" : "☆ Standard"}
+                        </button>
                         <div className="flex flex-col items-center gap-1">
                           <button
                             type="button"

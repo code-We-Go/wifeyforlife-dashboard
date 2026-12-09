@@ -110,7 +110,49 @@ const SubscriptionsPage = () => {
   const [subscribedFilter, setSubscribedFilter] = useState<string>("all");
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [packageFilter, setPackageFilter] = useState<string>("all");
+  const [editionFilter, setEditionFilter] = useState<string>("all");
+  const [outletFilter, setOutletFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+
+  const BOSTA_STATUS_OPTIONS = [
+    { value: "order_created", label: "Order Created" },
+    { value: "picked_up", label: "Picked Up" },
+    { value: "in_progress", label: "In Progress" },
+    { value: "out_for_delivery", label: "Out For Delivery" },
+    { value: "delivered", label: "Delivered" },
+    { value: "cancelled", label: "Cancelled" },
+    { value: "returned", label: "Returned" },
+    { value: "exception", label: "Exception" },
+    { value: "investigation", label: "Investigation" },
+    { value: "awaiting_action", label: "Awaiting Action" },
+    { value: "on_hold", label: "On Hold" },
+    { value: "pending", label: "Pending" },
+    { value: "confirmed", label: "Confirmed" },
+    { value: "shipped", label: "Shipped" },
+    { value: "failed", label: "Failed" },
+  ];
+
+  const getStatusSelectClass = (status?: string) => {
+    switch (status) {
+      case "delivered":
+        return "bg-green-50 text-green-700 ring-green-600/20";
+      case "picked_up":
+      case "in_progress":
+      case "out_for_delivery":
+      case "shipped":
+        return "bg-blue-50 text-blue-700 ring-blue-600/20";
+      case "order_created":
+      case "confirmed":
+        return "bg-purple-50 text-purple-700 ring-purple-600/20";
+      case "cancelled":
+      case "returned":
+      case "failed":
+      case "exception":
+        return "bg-red-50 text-red-700 ring-red-600/20";
+      default:
+        return "bg-yellow-50 text-yellow-700 ring-yellow-600/20";
+    }
+  };
 
   const [activeTab, setActiveTab] = useState<"all" | "mini" | "instapay" | "paymob">("all");
 
@@ -231,7 +273,7 @@ const SubscriptionsPage = () => {
       fetchMiniStats();
     }
     setCurrentPage(1); // Reset to first page when filters change
-  }, [subscribedFilter, typeFilter, packageFilter, statusFilter, activeTab, miniActivationFilter]);
+  }, [subscribedFilter, typeFilter, packageFilter, editionFilter, outletFilter, statusFilter, activeTab, miniActivationFilter]);
 
   // Pagination logic
   const filteredSubscriptions = subscriptions.filter(
@@ -276,6 +318,8 @@ const SubscriptionsPage = () => {
       if (subscribedFilter !== "all") params.subscribed = subscribedFilter;
       if (typeFilter !== "all") params.type = typeFilter;
       if (packageFilter !== "all") params.packageID = packageFilter;
+      if (editionFilter !== "all") params.edition = editionFilter;
+      if (outletFilter !== "all") params.isOutlet = outletFilter;
       if (statusFilter !== "all") params.status = statusFilter;
 
       if (activeTab === "mini") {
@@ -910,7 +954,7 @@ const SubscriptionsPage = () => {
         )}
 
         <div className="mb-4 flex w-full flex-wrap items-center justify-between gap-4">
-          <div className="grid grid-cols-2 items-center gap-2 lg:grid-cols-3 2xl:grid-cols-5">
+          <div className="grid grid-cols-2 items-center gap-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
             <input
               type="text"
               placeholder="Search by email, paymentID or gift sender..."
@@ -952,17 +996,36 @@ const SubscriptionsPage = () => {
             </select>
 
             <select
+              value={editionFilter}
+              onChange={(e) => setEditionFilter(e.target.value)}
+              className="rounded border p-2"
+            >
+              <option value="all">All Editions (AR / EN)</option>
+              <option value="ar">Arabic Edition (العربية)</option>
+              <option value="en">English Edition</option>
+            </select>
+
+            <select
+              value={outletFilter}
+              onChange={(e) => setOutletFilter(e.target.value)}
+              className="rounded border p-2"
+            >
+              <option value="all">All Conditions</option>
+              <option value="true">Outlet Only</option>
+              <option value="false">New (Non-Outlet)</option>
+            </select>
+
+            <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="rounded border p-2"
             >
               <option value="all">All Shipment Status</option>
-              <option value="pending">Pending</option>
-              <option value="confirmed">Confirmed</option>
-              <option value="shipped">Shipped</option>
-              <option value="delivered">Delivered</option>
-              <option value="cancelled">Cancelled</option>
-              <option value="returned">Returned</option>
+              {BOSTA_STATUS_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
 
             {/* Mini Activation Filter */}
@@ -1117,21 +1180,15 @@ const SubscriptionsPage = () => {
                     )}
                     <td className="border p-2" onClick={(e) => e.stopPropagation()}>
                       <select
-                        value={sub.status || "pending"}
+                        value={sub.status || "order_created"}
                         onChange={(e) => handleStatusChange(sub._id, e.target.value)}
-                        className={`rounded-full px-2 py-1 text-xs font-medium ring-1 ring-inset cursor-pointer focus:outline-none ${sub.status === "delivered" ? "bg-green-50 text-green-700 ring-green-600/20" :
-                          sub.status === "shipped" ? "bg-blue-50 text-blue-700 ring-blue-600/20" :
-                            sub.status === "confirmed" ? "bg-purple-50 text-purple-700 ring-purple-600/20" :
-                              sub.status === "cancelled" || sub.status === "returned" ? "bg-red-50 text-red-700 ring-red-600/20" :
-                                "bg-yellow-50 text-yellow-700 ring-yellow-600/20"
-                          }`}
+                        className={`rounded-full px-2 py-1 text-xs font-medium ring-1 ring-inset cursor-pointer focus:outline-none ${getStatusSelectClass(sub.status)}`}
                       >
-                        <option value="pending">Pending</option>
-                        <option value="confirmed">Confirmed</option>
-                        <option value="shipped">Shipped</option>
-                        <option value="delivered">Delivered</option>
-                        <option value="cancelled">Cancelled</option>
-                        <option value="returned">Returned</option>
+                        {BOSTA_STATUS_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
                       </select>
                       {sub.process === "upgrade" && (
                         <span className="mt-1 block w-fit rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 border border-indigo-200">
@@ -1628,12 +1685,11 @@ const SubscriptionsPage = () => {
                           }
                           className="w-full rounded border p-2 text-sm"
                         >
-                          <option value="pending">Pending</option>
-                          <option value="confirmed">Confirmed</option>
-                          <option value="shipped">Shipped</option>
-                          <option value="delivered">Delivered</option>
-                          <option value="cancelled">Cancelled</option>
-                          <option value="returned">Returned</option>
+                          {BOSTA_STATUS_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
                         </select>
                       </div>
 

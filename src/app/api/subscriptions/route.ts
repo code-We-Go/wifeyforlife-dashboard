@@ -23,6 +23,8 @@ export async function GET(request: Request) {
   const packageID = searchParams.get("packageID"); // Package ID for filtering
   const paymentMethod = searchParams.get("paymentMethod"); // Payment method for filtering
   const status = searchParams.get("status"); // Shipment status for filtering
+  const edition = searchParams.get("edition"); // Planner edition ("ar" | "en" | "all")
+  const isOutlet = searchParams.get("isOutlet"); // Outlet filter ("true" | "false" | "all")
 
   await loadDB();
   let query: any = {};
@@ -33,6 +35,52 @@ export async function GET(request: Request) {
 
   if (status && status !== "all") {
     query.status = status;
+  }
+
+  if (isOutlet === "true") {
+    query.isOutlet = true;
+  } else if (isOutlet === "false") {
+    query.isOutlet = { $ne: true };
+  }
+
+  if (edition === "ar") {
+    query.$and = [
+      ...(query.$and || []),
+      {
+        $or: [
+          { edition: "ar" },
+          { editionName: { $regex: "عرب|arabic", $options: "i" } },
+        ],
+      },
+    ];
+  } else if (edition === "en") {
+    query.$and = [
+      ...(query.$and || []),
+      {
+        $or: [
+          { edition: "en" },
+          {
+            $and: [
+              {
+                $or: [
+                  { edition: { $exists: false } },
+                  { edition: null },
+                  { edition: "" },
+                ],
+              },
+              {
+                $or: [
+                  { editionName: { $exists: false } },
+                  { editionName: null },
+                  { editionName: "" },
+                  { editionName: { $not: { $regex: "عرب|arabic", $options: "i" } } },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ];
   }
 
   if (type === "real") {
