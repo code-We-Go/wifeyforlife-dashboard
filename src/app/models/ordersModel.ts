@@ -74,6 +74,21 @@ const OrderSchema = new Schema(
         inventoryDeducted: { type: Boolean, default: false },
         inventoryDeductedAt: { type: Date, required: false },
         inventoryRestocked: { type: Boolean, default: false },
+        fulfillmentItems: {
+            type: [
+                {
+                    slotId: { type: String, required: false },
+                    slotName: { type: String, required: false },
+                    productId: { type: mongoose.Schema.Types.ObjectId, ref: "products", required: true },
+                    productTitle: { type: String, required: false },
+                    variantName: { type: String, required: false, default: "" },
+                    attributeName: { type: String, required: true },
+                    quantity: { type: Number, required: true, min: 1, default: 1 },
+                },
+            ],
+            default: [],
+        },
+        fulfillmentItemsManuallySet: { type: Boolean, default: false },
         createdAt: { type: Date, default: Date.now },
         expiresAt: { type: Date, required: false },
 

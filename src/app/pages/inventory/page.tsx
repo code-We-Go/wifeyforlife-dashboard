@@ -5,22 +5,10 @@ import Link from "next/link";
 import DefaultLayout from "@/components/Layouts/DefaultLayout";
 import axios from "axios";
 import toast, { Toaster } from "react-hot-toast";
-import {
-  AlertTriangle,
-  Boxes,
-  History,
-  Layers,
-  PackageCheck,
-  Plus,
-  RefreshCw,
-  Search,
-  Settings,
-  Sliders,
-  Trash2,
-  X,
-} from "lucide-react";
+import OrderFulfillmentRulesTab from "@/components/OrderFulfillmentRulesTab";
+import MergeItemsModal from "@/components/MergeItemsModal";
 
-type TabKey = "stock" | "alerts" | "package_boms" | "movements" | "settings";
+type TabKey = "stock" | "alerts" | "package_boms" | "order_rules" | "movements" | "settings";
 
 interface InventoryRow {
   productId: string;
@@ -48,6 +36,8 @@ interface PackageBomItem {
   onlyWhenGift: boolean;
   outletMode: "all" | "outlet_only" | "standard_only";
   onlyOnProcess: ("new" | "renew" | "upgrade")[];
+  variantSource?: "fixed" | "edition";
+  optionMap?: { value: string; variantName?: string; attributeName: string }[];
 }
 
 interface PackageDoc {
@@ -155,6 +145,7 @@ export default function InventoryPage() {
     lowStockThreshold: "20",
   });
   const [creatingItem, setCreatingItem] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
 
   const fetchInventory = useCallback(async () => {
     setLoading(true);
@@ -223,6 +214,8 @@ export default function InventoryPage() {
               Array.isArray(c.onlyOnProcess) && c.onlyOnProcess.length > 0
                 ? c.onlyOnProcess
                 : ["new"],
+            variantSource: c.variantSource === "edition" ? "edition" : "fixed",
+            optionMap: Array.isArray(c.optionMap) ? c.optionMap : [],
           }))
         );
       }
@@ -263,7 +256,7 @@ export default function InventoryPage() {
   }, [fetchInventory, fetchAlerts]);
 
   useEffect(() => {
-    if (activeTab === "package_boms") fetchPackages();
+    if (activeTab === "package_boms" || activeTab === "order_rules") fetchPackages();
     if (activeTab === "movements") fetchMovements();
     if (activeTab === "settings") fetchSettings();
   }, [activeTab, fetchPackages, fetchMovements, fetchSettings]);
@@ -477,12 +470,30 @@ export default function InventoryPage() {
           Array.isArray(c.onlyOnProcess) && c.onlyOnProcess.length > 0
             ? c.onlyOnProcess
             : ["new"],
+        variantSource: c.variantSource === "edition" ? "edition" : "fixed",
+        optionMap: Array.isArray(c.optionMap) ? c.optionMap : [],
       }))
     );
   };
 
+  const buildAutoEditionMapping = (pid: string) => {
+    const attrs = rows.filter((r) => r.productId === pid);
+    if (attrs.length <= 1) {
+      return { variantSource: "fixed" as const, optionMap: [] as { value: string; variantName?: string; attributeName: string }[] };
+    }
+    const guess = (re: RegExp) => attrs.find((r) => re.test(r.attributeName));
+    const ar = guess(/arab|عرب|\bar\b/i);
+    const en = guess(/eng|\ben\b/i);
+    const optionMap = [
+      ar && { value: "ar", variantName: ar.variantName, attributeName: ar.attributeName },
+      en && { value: "en", variantName: en.variantName, attributeName: en.attributeName },
+    ].filter(Boolean) as { value: string; variantName?: string; attributeName: string }[];
+    return { variantSource: "edition" as const, optionMap };
+  };
+
   const handleAddBomRow = () => {
     const firstRow = rows[0];
+    const auto = firstRow ? buildAutoEditionMapping(firstRow.productId) : { variantSource: "fixed" as const, optionMap: [] };
     setBomDraft((prev) => [
       ...prev,
       {
@@ -494,6 +505,8 @@ export default function InventoryPage() {
         onlyWhenGift: false,
         outletMode: "all",
         onlyOnProcess: ["new"],
+        variantSource: auto.variantSource,
+        optionMap: auto.optionMap,
       },
     ]);
   };
@@ -554,19 +567,25 @@ export default function InventoryPage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            {/* <button
+              onClick={() => setMergeOpen(true)}
+              className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              title="Combine separate items (e.g. Planner AR + EN) into one item with versions"
+            >
+              Merge into Versions
+            </button> */}
             <button
               onClick={() => {
                 fetchInventory();
                 fetchAlerts();
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
             >
-              <RefreshCw className="h-4 w-4" />
               Refresh
             </button>
             <Link
               href="/pages/products"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
+              className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
             >
               Manage Products →
             </Link>
@@ -576,8 +595,7 @@ export default function InventoryPage() {
         {/* Error Banner */}
         {loadError && (
           <div className="flex flex-col gap-3 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-800 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2 font-medium">
-              <AlertTriangle className="h-5 w-5 shrink-0 text-red-600" />
+            <div className="font-medium">
               <span>{loadError.message}</span>
             </div>
             {loadError.isAuthError && (
@@ -599,9 +617,8 @@ export default function InventoryPage() {
         {/* Summary KPI Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-            <div className="flex items-center justify-between text-sm text-gray-500">
-              <span>Total Tracked SKUs</span>
-              <Boxes className="h-4 w-4 text-primary" />
+            <div className="text-sm text-gray-500">
+              Total Tracked SKUs
             </div>
             <div className="mt-2 text-2xl font-bold text-gray-900">
               {summary.totalSkus}
@@ -615,9 +632,8 @@ export default function InventoryPage() {
             onClick={() => setActiveTab("alerts")}
             className="cursor-pointer rounded-xl border border-amber-200 bg-amber-50 p-4 shadow-sm transition hover:border-amber-300"
           >
-            <div className="flex items-center justify-between text-sm text-amber-800">
-              <span>Low Stock Alerts</span>
-              <AlertTriangle className="h-4 w-4 text-amber-600" />
+            <div className="text-sm text-amber-800">
+              Low Stock Alerts
             </div>
             <div className="mt-2 text-2xl font-bold text-amber-900">
               {summary.lowStockCount}
@@ -631,9 +647,8 @@ export default function InventoryPage() {
             onClick={() => setActiveTab("alerts")}
             className="cursor-pointer rounded-xl border border-red-200 bg-red-50 p-4 shadow-sm transition hover:border-red-300"
           >
-            <div className="flex items-center justify-between text-sm text-red-800">
-              <span>Out of Stock (0)</span>
-              <AlertTriangle className="h-4 w-4 text-red-600" />
+            <div className="text-sm text-red-800">
+              Out of Stock (0)
             </div>
             <div className="mt-2 text-2xl font-bold text-red-900">
               {summary.outOfStockCount}
@@ -647,9 +662,8 @@ export default function InventoryPage() {
             onClick={() => setActiveTab("package_boms")}
             className="cursor-pointer rounded-xl border border-gray-200 bg-white p-4 shadow-sm transition hover:border-primary/40"
           >
-            <div className="flex items-center justify-between text-sm text-gray-500">
-              <span>Package BOMs</span>
-              <Layers className="h-4 w-4 text-primary" />
+            <div className="text-sm text-gray-500">
+              Packages
             </div>
             <div className="mt-2 text-2xl font-bold text-gray-900">
               Configure
@@ -663,28 +677,26 @@ export default function InventoryPage() {
         {/* Navigation Tabs */}
         <div className="flex flex-wrap gap-2 border-b border-gray-200 pb-2">
           {[
-            { key: "stock", label: "Stock & Thresholds", icon: Boxes },
+            { key: "stock", label: "Stock & Thresholds" },
             {
               key: "alerts",
               label: `Low-Stock Alerts (${alerts.length})`,
-              icon: AlertTriangle,
             },
-            { key: "package_boms", label: "Package BOMs", icon: Layers },
-            { key: "movements", label: "Movement History", icon: History },
-            { key: "settings", label: "Alert Settings", icon: Settings },
+            { key: "package_boms", label: "Packages" },
+            { key: "order_rules", label: "Order Rules" },
+            { key: "movements", label: "Movement History" },
+            { key: "settings", label: "Alert Settings" },
           ].map((tab) => {
-            const Icon = tab.icon;
             const active = activeTab === tab.key;
             return (
               <button
                 key={tab.key}
                 onClick={() => setActiveTab(tab.key as TabKey)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition ${active
+                className={`rounded-lg px-3.5 py-2 text-sm font-medium transition ${active
                   ? "bg-primary text-white"
                   : "bg-white text-gray-700 hover:bg-gray-100"
                   }`}
               >
-                <Icon className="h-4 w-4" />
                 {tab.label}
               </button>
             );
@@ -695,14 +707,13 @@ export default function InventoryPage() {
         {activeTab === "stock" && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white p-3">
-              <div className="relative flex-1 min-w-[200px]">
-                <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
+              <div className="flex-1 min-w-[200px]">
                 <input
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search item title"
-                  className="w-full rounded-lg border border-gray-300 py-2 pl-9 pr-3 text-sm outline-none focus:border-primary"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-primary"
                 />
               </div>
               <select
@@ -777,14 +788,29 @@ export default function InventoryPage() {
                       return (
                         <tr key={key} className="hover:bg-gray-50">
                           <td className="px-4 py-3">
-                            <div className="font-semibold text-gray-900">
-                              {row.title}
-                            </div>
-                            <div className="text-xs text-gray-500">
-                              {row.variantName
-                                ? `${row.variantName} / ${row.attributeName}`
-                                : row.attributeName}
-                              {row.sku ? ` • SKU: ${row.sku}` : ""}
+                            <div className="flex items-center gap-3">
+                              {row.imageUrl ? (
+                                <img
+                                  src={row.imageUrl}
+                                  alt={row.title}
+                                  className="h-11 w-11 shrink-0 rounded-lg border border-gray-200 object-cover bg-gray-50"
+                                />
+                              ) : (
+                                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-gray-100 text-[10px] font-medium text-gray-400">
+                                  No img
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <div className="font-semibold text-gray-900">
+                                  {row.title}
+                                </div>
+                                <div className="text-xs text-gray-500">
+                                  {row.variantName
+                                    ? `${row.variantName} / ${row.attributeName}`
+                                    : row.attributeName}
+                                  {row.sku ? ` • SKU: ${row.sku}` : ""}
+                                </div>
+                              </div>
                             </div>
                           </td>
                           <td className="px-4 py-3">
@@ -853,9 +879,8 @@ export default function InventoryPage() {
                                 setAdjustAmount(String(row.stock));
                                 setAdjustNote("");
                               }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-primary/30 bg-primary/5 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/10"
+                              className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/10"
                             >
-                              <Sliders className="h-3.5 w-3.5" />
                               Restock / Adjust
                             </button>
                           </td>
@@ -874,7 +899,6 @@ export default function InventoryPage() {
           <div className="rounded-xl border border-gray-200 bg-white shadow-sm">
             {alerts.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-12 text-gray-500">
-                <PackageCheck className="mb-2 h-10 w-10 text-emerald-500" />
                 <p className="font-medium">All tracked items are above their alert thresholds!</p>
               </div>
             ) : (
@@ -884,37 +908,50 @@ export default function InventoryPage() {
                     key={`${a.productId}-${a.variantName}-${a.attributeName}`}
                     className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
                   >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-bold text-white ${a.severity === "out_of_stock"
-                            ? "bg-red-600"
-                            : "bg-amber-600"
-                            }`}
-                        >
-                          {a.severity === "out_of_stock"
-                            ? "OUT OF STOCK"
-                            : "LOW STOCK"}
-                        </span>
-                        <span className="font-semibold text-gray-900">
-                          {a.title}
-                        </span>
-                        <span className="text-xs text-gray-500">
-                          ({a.variantName ? `${a.variantName} / ` : ""}
-                          {a.attributeName})
-                        </span>
+                    <div className="flex items-center gap-3">
+                      {a.imageUrl ? (
+                        <img
+                          src={a.imageUrl}
+                          alt={a.title}
+                          className="h-11 w-11 shrink-0 rounded-lg border border-gray-200 object-cover bg-gray-50"
+                        />
+                      ) : (
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-gray-100 text-[10px] font-medium text-gray-400">
+                          No img
+                        </div>
+                      )}
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-bold text-white ${a.severity === "out_of_stock"
+                              ? "bg-red-600"
+                              : "bg-amber-600"
+                              }`}
+                          >
+                            {a.severity === "out_of_stock"
+                              ? "OUT OF STOCK"
+                              : "LOW STOCK"}
+                          </span>
+                          <span className="font-semibold text-gray-900">
+                            {a.title}
+                          </span>
+                          <span className="text-xs text-gray-500">
+                            ({a.variantName ? `${a.variantName} / ` : ""}
+                            {a.attributeName})
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs text-gray-600">
+                          Current stock: <strong>{a.stock}</strong> | Threshold:{" "}
+                          <strong>
+                            {a.lowStockThreshold !== null
+                              ? a.lowStockThreshold
+                              : "—"}
+                          </strong>
+                          {a.usedInPackages?.length > 0 && (
+                            <> | Used in: {a.usedInPackages.join(", ")}</>
+                          )}
+                        </p>
                       </div>
-                      <p className="mt-1 text-xs text-gray-600">
-                        Current stock: <strong>{a.stock}</strong> | Threshold:{" "}
-                        <strong>
-                          {a.lowStockThreshold !== null
-                            ? a.lowStockThreshold
-                            : "—"}
-                        </strong>
-                        {a.usedInPackages?.length > 0 && (
-                          <> | Used in: {a.usedInPackages.join(", ")}</>
-                        )}
-                      </p>
                     </div>
                     <button
                       onClick={() => {
@@ -970,10 +1007,9 @@ export default function InventoryPage() {
               <div className="flex items-center gap-2">
                 <button
                   onClick={handleAddBomRow}
-                  className="inline-flex items-center gap-1 rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50"
+                  className="rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add Component
+                  + Add Component
                 </button>
                 <button
                   onClick={handleSaveBom}
@@ -998,38 +1034,113 @@ export default function InventoryPage() {
                   >
                     <div className="md:col-span-4">
                       <label className="block text-xs font-medium text-gray-600">
-                        Item / SKU
+                        {comp.variantSource === "edition" ? "Product" : "Item / SKU"}
                       </label>
-                      <select
-                        value={`${comp.productId}::${comp.variantName || ""}::${comp.attributeName || ""}`}
-                        onChange={(e) => {
-                          const [pid, vName, aName] = e.target.value.split("::");
-                          setBomDraft((prev) =>
-                            prev.map((item, i) =>
-                              i === idx
-                                ? {
+                      {comp.variantSource === "edition" ? (
+                        (() => {
+                          const uniqueProducts = Array.from(
+                            rows.reduce((map, r) => {
+                              const existing = map.get(r.productId);
+                              if (existing) {
+                                existing.count += 1;
+                                existing.totalStock += r.stock;
+                              } else {
+                                map.set(r.productId, {
+                                  productId: r.productId,
+                                  title: r.title,
+                                  count: 1,
+                                  totalStock: r.stock,
+                                  firstVariant: r.variantName,
+                                  firstAttribute: r.attributeName,
+                                });
+                              }
+                              return map;
+                            }, new Map<string, { productId: string; title: string; count: number; totalStock: number; firstVariant: string; firstAttribute: string }>())
+                              .values()
+                          );
+                          return (
+                            <select
+                              value={comp.productId}
+                              onChange={(e) => {
+                                const pid = e.target.value;
+                                const attrs = rows.filter((r) => r.productId === pid);
+                                const first = attrs[0];
+                                const canStillMap = attrs.length > 1;
+                                const guess = (re: RegExp) =>
+                                  attrs.find((r) => re.test(r.attributeName));
+                                const ar = guess(/arab|عرب|\bar\b/i);
+                                const en = guess(/eng|\ben\b/i);
+                                const auto = [
+                                  ar && { value: "ar", variantName: ar.variantName, attributeName: ar.attributeName },
+                                  en && { value: "en", variantName: en.variantName, attributeName: en.attributeName },
+                                ].filter(Boolean) as { value: string; variantName?: string; attributeName: string }[];
+
+                                setBomDraft((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx
+                                      ? {
+                                        ...item,
+                                        productId: pid,
+                                        variantName: first?.variantName || "",
+                                        attributeName: first?.attributeName || "",
+                                        variantSource: canStillMap ? "edition" : "fixed",
+                                        optionMap: canStillMap ? auto : [],
+                                      }
+                                      : item
+                                  )
+                                );
+                              }}
+                              className="mt-1 w-full rounded border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium"
+                            >
+                              <option value="">Select a product...</option>
+                              {uniqueProducts.map((p) => (
+                                <option key={p.productId} value={p.productId}>
+                                  {p.title} ({p.count} {p.count === 1 ? "version" : "versions"} — Total Stock: {p.totalStock})
+                                </option>
+                              ))}
+                            </select>
+                          );
+                        })()
+                      ) : (
+                        <select
+                          value={`${comp.productId}::${comp.variantName || ""}::${comp.attributeName || ""}`}
+                          onChange={(e) => {
+                            const [pid, vName, aName] = e.target.value.split("::");
+                            setBomDraft((prev) =>
+                              prev.map((item, i) => {
+                                if (i !== idx) return item;
+                                const switchedProduct = item.productId !== pid;
+                                const auto = switchedProduct ? buildAutoEditionMapping(pid) : null;
+                                return {
                                   ...item,
                                   productId: pid,
                                   variantName: vName,
                                   attributeName: aName,
-                                }
-                                : item
-                            )
-                          );
-                        }}
-                        className="mt-1 w-full rounded border border-gray-300 bg-white px-2.5 py-1.5 text-xs"
-                      >
-                        <option value="::::">Select an item...</option>
-                        {rows.map((r) => (
-                          <option
-                            key={rowKey(r)}
-                            value={`${r.productId}::${r.variantName}::${r.attributeName}`}
-                          >
-                            {r.title} ({r.variantName ? `${r.variantName} / ` : ""}
-                            {r.attributeName}) — Stock: {r.stock}
-                          </option>
-                        ))}
-                      </select>
+                                  ...(auto
+                                    ? {
+                                      variantSource: auto.variantSource,
+                                      optionMap: auto.optionMap,
+                                      ...(auto.variantSource === "edition" ? { edition: "all" as const } : {}),
+                                    }
+                                    : {}),
+                                };
+                              })
+                            );
+                          }}
+                          className="mt-1 w-full rounded border border-gray-300 bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          <option value="::::">Select an item...</option>
+                          {rows.map((r) => (
+                            <option
+                              key={rowKey(r)}
+                              value={`${r.productId}::${r.variantName}::${r.attributeName}`}
+                            >
+                              {r.title} ({r.variantName ? `${r.variantName} / ` : ""}
+                              {r.attributeName}) — Stock: {r.stock}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                     </div>
 
                     <div className="md:col-span-1">
@@ -1061,7 +1172,13 @@ export default function InventoryPage() {
                         Edition Rule
                       </label>
                       <select
-                        value={comp.edition}
+                        value={comp.variantSource === "edition" ? "all" : comp.edition}
+                        disabled={comp.variantSource === "edition"}
+                        title={
+                          comp.variantSource === "edition"
+                            ? "Not needed: this line follows the edition toggle"
+                            : ""
+                        }
                         onChange={(e) =>
                           setBomDraft((prev) =>
                             prev.map((item, i) =>
@@ -1139,17 +1256,150 @@ export default function InventoryPage() {
                         onClick={() =>
                           setBomDraft((prev) => prev.filter((_, i) => i !== idx))
                         }
-                        className="rounded p-1.5 text-red-600 hover:bg-red-50"
+                        className="rounded border border-red-200 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50"
                         title="Remove component"
                       >
-                        <Trash2 className="h-4 w-4" />
+                        Remove
                       </button>
                     </div>
+
+                    {/* Version source: fixed attribute vs. customer's edition toggle */}
+                    {(() => {
+                      const productAttrs = rows.filter(
+                        (r) => r.productId === comp.productId
+                      );
+                      const canMap = productAttrs.length > 1;
+                      const isMapped = comp.variantSource === "edition";
+                      const mapFor = (val: "ar" | "en") =>
+                        (comp.optionMap || []).find((m) => m.value === val);
+                      const setMap = (val: "ar" | "en", key: string) => {
+                        const [, vName, aName] = key.split("::");
+                        setBomDraft((prev) =>
+                          prev.map((item, i) => {
+                            if (i !== idx) return item;
+                            const others = (item.optionMap || []).filter(
+                              (m) => m.value !== val
+                            );
+                            return {
+                              ...item,
+                              optionMap: aName
+                                ? [...others, { value: val, variantName: vName, attributeName: aName }]
+                                : others,
+                            };
+                          })
+                        );
+                      };
+
+                      return (
+                        <div className="md:col-span-12 flex flex-wrap items-end gap-3 rounded-md border border-dashed border-gray-300 bg-white px-3 py-2">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-gray-600">
+                              Version deducted
+                            </label>
+                            <select
+                              value={isMapped ? "edition" : "fixed"}
+                              disabled={!canMap && !isMapped}
+                              onChange={(e) => {
+                                const nextSource = e.target.value as "fixed" | "edition";
+                                setBomDraft((prev) =>
+                                  prev.map((item, i) => {
+                                    if (i !== idx) return item;
+                                    if (nextSource === "fixed") {
+                                      return { ...item, variantSource: "fixed" };
+                                    }
+                                    // Auto-guess AR/EN attributes by name
+                                    const guess = (re: RegExp) =>
+                                      productAttrs.find((r) => re.test(r.attributeName));
+                                    const ar = guess(/arab|عرب|\bar\b/i);
+                                    const en = guess(/eng|\ben\b/i);
+                                    const auto = [
+                                      ar && { value: "ar", variantName: ar.variantName, attributeName: ar.attributeName },
+                                      en && { value: "en", variantName: en.variantName, attributeName: en.attributeName },
+                                    ].filter(Boolean) as { value: string; variantName?: string; attributeName: string }[];
+                                    return {
+                                      ...item,
+                                      variantSource: "edition",
+                                      edition: "all",
+                                      optionMap:
+                                        (item.optionMap || []).length > 0 ? item.optionMap : auto,
+                                    };
+                                  })
+                                );
+                              }}
+                              className="mt-1 rounded border border-gray-300 bg-white px-2 py-1.5 text-xs disabled:bg-gray-100"
+                              title={
+                                !canMap
+                                  ? "This item has only one version. Use 'Merge into Versions' to combine AR/EN items first."
+                                  : ""
+                              }
+                            >
+                              <option value="fixed">Always the selected version above</option>
+                              <option value="edition">Follow customer&apos;s Edition toggle (AR/EN)</option>
+                            </select>
+                          </div>
+
+                          {isMapped &&
+                            ([
+                              { val: "ar" as const, label: "If Arabic Edition (ar) →" },
+                              { val: "en" as const, label: "If English Edition (en) →" },
+                            ]).map(({ val, label }) => {
+                              const m = mapFor(val);
+                              const current = m
+                                ? `${comp.productId}::${m.variantName || ""}::${m.attributeName}`
+                                : "";
+                              return (
+                                <div key={val}>
+                                  <label className="block text-[11px] font-semibold text-gray-600">
+                                    {label}
+                                  </label>
+                                  <select
+                                    value={current}
+                                    onChange={(e) => setMap(val, e.target.value)}
+                                    className={`mt-1 rounded border px-2 py-1.5 text-xs ${m ? "border-gray-300 bg-white" : "border-amber-400 bg-amber-50"
+                                      }`}
+                                  >
+                                    <option value="">Not mapped (uses version above)</option>
+                                    {productAttrs.map((r) => (
+                                      <option
+                                        key={rowKey(r)}
+                                        value={`${r.productId}::${r.variantName}::${r.attributeName}`}
+                                      >
+                                        {r.attributeName} — Stock: {r.stock}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              );
+                            })}
+
+                          {!canMap && !isMapped && (
+                            <span className="text-[11px] text-gray-400">
+                              Single-version item. To follow the AR/EN toggle, merge the AR &amp; EN items into one item with versions.
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 ))}
               </div>
             )}
           </div>
+        )}
+
+        {/* TAB: ORDER RULES */}
+        <MergeItemsModal
+          isOpen={mergeOpen}
+          onClose={() => setMergeOpen(false)}
+          rows={rows}
+          onMerged={() => {
+            fetchInventory();
+            fetchAlerts();
+            fetchPackages();
+          }}
+        />
+        {activeTab === "order_rules" && (
+          <OrderFulfillmentRulesTab skus={rows} packages={packages} />
         )}
 
         {/* TAB 4: MOVEMENT HISTORY */}
@@ -1168,6 +1418,7 @@ export default function InventoryPage() {
                 <option value="sale">Shop Sale</option>
                 <option value="package_sale">Package Sale</option>
                 <option value="bundle_component_sale">Bundle Component</option>
+                <option value="order_fulfillment">Order Fulfillment (Box / Card)</option>
                 <option value="restock">Restock</option>
                 <option value="manual_adjustment">Manual Adjustment</option>
                 <option value="return_restock">Return Restock</option>
@@ -1349,9 +1600,9 @@ export default function InventoryPage() {
                 </h3>
                 <button
                   onClick={() => setAdjustTarget(null)}
-                  className="text-gray-400 hover:text-gray-600"
+                  className="rounded border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50"
                 >
-                  <X className="h-5 w-5" />
+                  Close
                 </button>
               </div>
               <p className="mb-4 text-sm text-gray-600">
@@ -1420,9 +1671,9 @@ export default function InventoryPage() {
                 </h3>
                 <button
                   onClick={() => setCreateOpen(false)}
-                  className="text-gray-400 hover:text-gray-600"
+                  className="rounded border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50"
                 >
-                  <X className="h-5 w-5" />
+                  Close
                 </button>
               </div>
               <form onSubmit={handleCreateItem} className="space-y-3">

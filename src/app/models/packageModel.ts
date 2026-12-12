@@ -139,6 +139,22 @@ const PackageSchema = new Schema(
             enum: ["new", "renew", "upgrade"],
             default: ["new"],
           },
+          // NEW (additive): pick the deducted attribute from the customer's choice.
+          variantSource: {
+            type: String,
+            enum: ["fixed", "edition"],
+            default: "fixed",
+          },
+          optionMap: {
+            type: [
+              {
+                value: { type: String, required: true },
+                variantName: { type: String, required: false },
+                attributeName: { type: String, required: true },
+              },
+            ],
+            default: [],
+          },
         },
       ],
       default: [],

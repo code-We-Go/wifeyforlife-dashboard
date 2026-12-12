@@ -7,6 +7,7 @@ import { CgDetailsMore } from "react-icons/cg";
 import Swal from "sweetalert2";
 import { IoMenuSharp } from "react-icons/io5";
 import CartItemSmall from "./CartItemSmall";
+import FulfillmentItemsModal from "./FulfillmentItemsModal";
 
 const OrderComponent = ({
   order,
@@ -89,6 +90,7 @@ const OrderComponent = ({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [optionsModalIsOpen, setOptionsModal] = useState(false);
   const [isDetailsModalOpen, setDetailsModal] = useState(false);
+  const [isFulfillmentModalOpen, setIsFulfillmentModalOpen] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
 
@@ -210,6 +212,15 @@ const OrderComponent = ({
                 className="flex items-center justify-center border-b border-primary px-4 pt-3 hover:cursor-pointer"
               >
                 DETAILS
+              </p>
+              <p
+                onClick={() => {
+                  setIsFulfillmentModalOpen(true);
+                  setOptionsModal(false);
+                }}
+                className="flex items-center justify-center border-b border-primary px-4 pt-3 hover:cursor-pointer"
+              >
+                PACKAGING
               </p>
               <p
                 onClick={() => {
@@ -546,6 +557,14 @@ const OrderComponent = ({
           </div>
         </div>
       )}
+
+      <FulfillmentItemsModal
+        isOpen={isFulfillmentModalOpen}
+        onClose={() => setIsFulfillmentModalOpen(false)}
+        sourceType="order"
+        sourceId={order._id}
+        titleLabel={`Order ${order.orderID || order._id.slice(-6)}`}
+      />
     </div>
   );
 };

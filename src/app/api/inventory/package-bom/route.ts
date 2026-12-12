@@ -73,7 +73,21 @@ export async function PUT(req: NextRequest) {
           ? c.onlyOnProcess.filter((p: string) => ALLOWED_PROCESSES.has(p))
           : ["new"];
 
+        const variantSource = c.variantSource === "edition" ? "edition" : "fixed";
+        const optionMap =
+          variantSource === "edition" && Array.isArray(c.optionMap)
+            ? c.optionMap
+                .filter((m: any) => m && m.value && m.attributeName)
+                .map((m: any) => ({
+                  value: String(m.value),
+                  variantName: m.variantName ? String(m.variantName) : "",
+                  attributeName: String(m.attributeName),
+                }))
+            : [];
+
         return {
+          variantSource,
+          optionMap,
           productId: new mongoose.Types.ObjectId(String(c.productId)),
           variantName: c.variantName ? String(c.variantName) : undefined,
           attributeName: c.attributeName ? String(c.attributeName) : undefined,

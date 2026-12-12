@@ -4,6 +4,7 @@ export type InventoryMovementType =
   | "sale"
   | "package_sale"
   | "bundle_component_sale"
+  | "order_fulfillment"
   | "restock"
   | "manual_adjustment"
   | "cancellation_restock"
@@ -50,6 +51,7 @@ const InventoryMovementSchema = new Schema<IInventoryMovement>(
         "sale",
         "package_sale",
         "bundle_component_sale",
+        "order_fulfillment",
         "restock",
         "manual_adjustment",
         "cancellation_restock",

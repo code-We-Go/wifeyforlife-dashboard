@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import axios from "axios";
 import { Ipackage, Playlist, Product, Variant, attribute, CartItem as ICartItem } from "@/interfaces/interfaces";
 import DefaultLayout from "@/components/Layouts/DefaultLayout";
+import FulfillmentItemsModal from "@/components/FulfillmentItemsModal";
 import * as XLSX from "xlsx";
 import { CldImage, CldUploadWidget } from "next-cloudinary";
 
@@ -97,6 +98,7 @@ const SubscriptionsPage = () => {
   const [modalType, setModalType] = useState<"add" | "edit" | "delete" | "view" | "quicksub" | null>(
     null,
   );
+  const [fulfillmentSub, setFulfillmentSub] = useState<Subscription | null>(null);
 
   // Quick Sub bulk state
   const [quickSubList, setQuickSubList] = useState<{ email: string; packageID: string; expiryDate: string; phone: string }[]>([]);
@@ -1213,6 +1215,13 @@ const SubscriptionsPage = () => {
                         className="text-blue-600 underline"
                       >
                         Edit
+                      </button>
+                      <button
+                        onClick={() => setFulfillmentSub(sub)}
+                        className="text-emerald-700 underline"
+                        title="Edit box, thank you card & packaging items"
+                      >
+                        Packaging
                       </button>
                       <button
                         onClick={() => openModal("delete", sub)}
@@ -3376,6 +3385,16 @@ const SubscriptionsPage = () => {
               </div>
             </div>
           </div>
+        )}
+
+        {fulfillmentSub && (
+          <FulfillmentItemsModal
+            isOpen={Boolean(fulfillmentSub)}
+            onClose={() => setFulfillmentSub(null)}
+            sourceType="subscription"
+            sourceId={fulfillmentSub._id}
+            titleLabel={`Subscription ${fulfillmentSub.email || fulfillmentSub._id.slice(-6)} (${fulfillmentSub.process || "new"})`}
+          />
         )}
       </div>
     </DefaultLayout>

@@ -3,15 +3,37 @@
 import {
   AddProductType,
   Category,
-  Product,
   SubCategory,
 } from "@/interfaces/interfaces";
 import axios from "axios";
 import React, { useEffect, useState } from "react";
 import Swal from "sweetalert2";
-import Image from "next/image";
-import ProductVariant from "./ProductVariant";
-import CheckboxOne from "./Checkboxes/CheckboxOne";
+import ProductStockEditor from "./ProductStockEditor";
+
+type ModalTab = "basic" | "pricing" | "variants" | "details";
+
+const INITIAL_PRODUCT_STATE: AddProductType & { itemType?: string } = {
+  title: "",
+  description: "",
+  price: { local: 0, global: 0 },
+  comparedPrice: 0,
+  variations: [],
+  subCategoryID: {
+    _id: "",
+    categoryID: {} as Category,
+    description: "",
+    subCategoryName: "",
+  },
+  season: "all",
+  productDimensions: [],
+  productDetails: [],
+  productCare: [],
+  featured: false,
+  showInShop: true,
+  itemType: "product",
+  ratings: 0,
+  order: 0,
+};
 
 const AddProductModal = ({
   isModalOpen,
@@ -22,6 +44,19 @@ const AddProductModal = ({
   setModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
   fetchProducts: () => Promise<void>;
 }) => {
+  const [activeTab, setActiveTab] = useState<ModalTab>("basic");
+  const [submitting, setSubmitting] = useState(false);
+  const [productState, setProduct] = useState<
+    AddProductType & { itemType?: string }
+  >(INITIAL_PRODUCT_STATE);
+
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [selectedCategory, setSelectedCategory] = useState<string>("");
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [subCategories, setSubCategories] = useState<SubCategory[]>([]);
+
+  const isInShop = productState.showInShop !== false;
+
   const updateVariant = async (index: number, field: string, value: any) => {
     setProduct((prev) => {
       const updatedVariations = [...prev.variations];
@@ -32,75 +67,42 @@ const AddProductModal = ({
       return { ...prev, variations: updatedVariations };
     });
   };
-  // testtest test
-  const [productState, setProduct] = useState<AddProductType>({
-    title: "",
-    description: "",
-    price: { local: 0, global: 0 },
-    comparedPrice: 0,
-    variations: [],
-    subCategoryID: {
-      _id: "",
-      categoryID: {} as Category,
-      description: "",
-      subCategoryName: "",
-    },
-    season: "all",
-    productDimensions: [],
-    productDetails: [],
-    productCare: [],
-    featured: false,
-    showInShop: true,
-    ratings: 0,
-    order: 0,
-  });
-
-  const [errors, setErrors] = useState<any>({}); // For validation errors
-  const [selectedCategory, setSelectedCategory] = useState<string>("");
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [subCategories, setSubCategories] = useState<SubCategory[]>([]);
-
-  // Validation function
-  const validate = () => {
-    const newErrors: any = {};
-    const isInShop = productState.showInShop !== false;
-    if (!productState.title) newErrors.title = "Title is required";
-    if (isInShop && !productState.description)
-      newErrors.description = "Description is required";
-    if (isInShop && productState.price.local <= 0)
-      newErrors.localPrice = "Local price must be greater than 0";
-    if (productState.variations.length === 0)
-      newErrors.variations = "At least one variation is required";
-    if (isInShop && !productState.subCategoryID?._id)
-      newErrors.subCategory = "Subcategory is required";
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
 
   useEffect(() => {
-    if (isModalOpen && productState.variations.length === 0) {
-      setProduct((prev) => ({
-        ...prev,
-        variations: [
-          {
-            name: "",
-            attributeName: "",
-            price: 0,
-            stock: 0,
-            images: [],
-            mobImages: [],
-            attributes: [
-              {
-                name: "",
-                stock: 0,
-                price: 0,
-              },
-            ],
-          },
-        ],
-      }));
+    if (isModalOpen) {
+      setActiveTab("basic");
+      setErrors({});
+      if (productState.variations.length === 0) {
+        setProduct((prev) => ({
+          ...prev,
+          variations: [
+            {
+              name: "Default",
+              attributeName: "Option",
+              price: 0,
+              stock: 0,
+              images: [],
+              mobImages: [],
+              attributes: [
+                {
+                  name: "Standard",
+                  stock: 0,
+                  price: 0,
+                },
+              ],
+            },
+          ],
+        }));
+      }
     }
   }, [isModalOpen]);
+
+  // If user switches off Show in Shop while on Details tab, return to Basic Info
+  useEffect(() => {
+    if (!isInShop && activeTab === "details") {
+      setActiveTab("basic");
+    }
+  }, [isInShop, activeTab]);
 
   useEffect(() => {
     const fetchCategories = async () => {
@@ -130,14 +132,40 @@ const AddProductModal = ({
   const handleCategoryChange = async (categoryId: string) => {
     setSelectedCategory(categoryId);
     await fetchSubCategories(categoryId);
-    // Reset subcategory when category changes
     setProduct((prev) => ({ ...prev, subCategoryID: {} as SubCategory }));
   };
 
-  // Create Product Function
-  const addProduct = async () => {
-    if (!validate()) return; // If validation fails, do not submit
+  const validate = () => {
+    const newErrors: Record<string, string> = {};
+    if (!productState.title.trim()) newErrors.title = "Title is required";
+    if (isInShop && !productState.description.trim())
+      newErrors.description = "Description is required";
+    if (isInShop && (Number(productState.price.local) || 0) <= 0)
+      newErrors.localPrice = "Local price must be greater than 0";
+    if (productState.variations.length === 0)
+      newErrors.variations = "At least one variation is required";
+    if (isInShop && !productState.subCategoryID?._id)
+      newErrors.subCategory = "Subcategory is required";
 
+    setErrors(newErrors);
+
+    if (Object.keys(newErrors).length > 0) {
+      if (newErrors.title || newErrors.description || newErrors.subCategory) {
+        setActiveTab("basic");
+      } else if (newErrors.localPrice) {
+        setActiveTab("pricing");
+      } else if (newErrors.variations) {
+        setActiveTab("variants");
+      }
+      return false;
+    }
+    return true;
+  };
+
+  const addProduct = async () => {
+    if (!validate()) return;
+
+    setSubmitting(true);
     try {
       const payload: any = { ...productState };
       if (!payload.subCategoryID || !payload.subCategoryID._id) {
@@ -158,8 +186,11 @@ const AddProductModal = ({
             popup: "no-rounded-corners small-popup",
           },
         });
+        setProduct(INITIAL_PRODUCT_STATE);
+        setSelectedCategory("");
+        setSubCategories([]);
         await fetchProducts();
-        setModalOpen(false); // Close modal on success
+        setModalOpen(false);
       }
     } catch (error) {
       console.error("Error adding product:", error);
@@ -176,10 +207,11 @@ const AddProductModal = ({
           popup: "no-rounded-corners small-popup",
         },
       });
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  // Update product fields
   const updateField = (field: string, value: any) => {
     setProduct((prev) => ({ ...prev, [field]: value }));
   };
@@ -197,7 +229,6 @@ const AddProductModal = ({
     }));
   };
 
-  // Update the variant structure when adding a new variant
   const addNewVariant = () => {
     updateField("variations", [
       ...productState.variations,
@@ -212,7 +243,6 @@ const AddProductModal = ({
     ]);
   };
 
-  // Add this function to handle variant deletion
   const deleteVariant = (index: number) => {
     const updatedVariations = productState.variations.filter(
       (_, i) => i !== index,
@@ -220,420 +250,505 @@ const AddProductModal = ({
     setProduct((prev) => ({ ...prev, variations: updatedVariations }));
   };
 
+  const tabs: { key: ModalTab; label: string; hasError?: boolean }[] = [
+    {
+      key: "basic",
+      label: "Basic Info",
+      hasError: Boolean(
+        errors.title || errors.description || errors.subCategory,
+      ),
+    },
+    {
+      key: "pricing",
+      label: "Pricing",
+      hasError: Boolean(errors.localPrice),
+    },
+    {
+      key: "variants",
+      label: "Stock & Images",
+      hasError: Boolean(errors.variations),
+    },
+    ...(isInShop ? [{ key: "details" as ModalTab, label: "Details (EN / AR)" }] : []),
+  ];
+
+  if (!isModalOpen) return null;
+
   return (
-    isModalOpen && (
+    <div
+      onClick={() => setModalOpen(false)}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 lg:pl-72.5"
+    >
       <div
-        onClick={() => setModalOpen(false)}
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 lg:pl-72.5"
+        onClick={(e) => e.stopPropagation()}
+        className="flex h-[85vh] max-h-[760px] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white text-left shadow-xl"
       >
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="max-h-[90vh] w-[90%] overflow-y-scroll bg-white p-6 text-center shadow-lg max-lg:mt-16"
-        >
-          <h2 className="mb-4 text-lg font-bold">ADD PRODUCT</h2>
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
+          <div>
+            <h2 className="text-lg font-bold text-gray-900">Add New Product</h2>
+            <p className="text-xs text-gray-500">
+              {isInShop
+                ? "Shop product — visible to customers"
+                : "Component-only item — hidden from shop, tracked in inventory"}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setModalOpen(false)}
+            className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+          >
+            Close
+          </button>
+        </div>
 
-          {/* Product Info */}
-          <div className="space-y-2 text-left">
-            {/* Title Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block font-semibold">Title (English):</label>
-                <input
-                  type="text"
-                  value={productState.title}
-                  onChange={(e) => updateField("title", e.target.value)}
-                  className="w-full border p-2 rounded"
-                />
-                {errors.title && (
-                  <p className="text-sm text-red-500">{errors.title}</p>
-                )}
-              </div>
-              <div>
-                <label className="block font-semibold flex items-center justify-between">
-                  <span>Arabic Title:</span>
-                  <span className="text-xs text-primary font-normal">عنوان المنتج بالعربية</span>
-                </label>
-                <input
-                  type="text"
-                  dir="rtl"
-                  value={productState.translations?.ar?.title || ""}
-                  onChange={(e) => updateArabicField("title", e.target.value)}
-                  className="w-full border border-amber-200 bg-amber-50/30 p-2 rounded text-right"
-                  placeholder="عنوان المنتج باللغة العربية"
-                />
-              </div>
-            </div>
-
-            {/* Description Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block font-semibold">Description (English):</label>
-                <textarea
-                  value={productState.description}
-                  onChange={(e) => updateField("description", e.target.value)}
-                  className="w-full border p-2 rounded"
-                  rows={3}
-                />
-                {errors.description && (
-                  <p className="text-sm text-red-500">{errors.description}</p>
-                )}
-              </div>
-              <div>
-                <label className="block font-semibold flex items-center justify-between">
-                  <span>Arabic Description:</span>
-                  <span className="text-xs text-primary font-normal">وصف المنتج بالعربية</span>
-                </label>
-                <textarea
-                  dir="rtl"
-                  value={productState.translations?.ar?.description || ""}
-                  onChange={(e) => updateArabicField("description", e.target.value)}
-                  className="w-full border border-amber-200 bg-amber-50/30 p-2 rounded text-right"
-                  rows={3}
-                  placeholder="وصف المنتج باللغة العربية"
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-6">
-              <div>
-                <label className="block font-semibold">Featured:</label>
-                <input
-                  type="checkbox"
-                  checked={productState.featured}
-                  onChange={(e) => updateField("featured", e.target.checked)}
-                  className="border p-2"
-                />
-                {errors.featured && (
-                  <p className="text-sm text-red-500">{errors.featured}</p>
-                )}
-              </div>
-
-              <div>
-                <label className="block font-semibold">
-                  Show alone in Shop:
-                </label>
-                <label className="mt-1 inline-flex items-center gap-2 text-xs text-gray-600">
-                  <input
-                    type="checkbox"
-                    checked={productState.showInShop !== false}
-                    onChange={(e) =>
-                      updateField("showInShop", e.target.checked)
-                    }
-                    className="border p-2"
-                  />
-                  <span>
-                    Uncheck for component-only items (e.g. Box, Gift Card) used
-                    inside packages/bundles
-                  </span>
-                </label>
-              </div>
-
-              {/* Order */}
-              <div className="w-40">
-                <label className="block font-semibold">Order:</label>
-                <input
-                  type="number"
-                  value={productState.order ?? 0}
-                  onChange={(e) => updateField("order", Number(e.target.value))}
-                  className="w-full border p-2"
-                  min={0}
-                />
-              </div>
-            </div>
-
-            {/* Category and Subcategory */}
-            <div className="flex gap-10">
-              <div className="w-1/2">
-                <label className="block font-semibold">Category:</label>
-                <select
-                  value={selectedCategory}
-                  onChange={(e) => handleCategoryChange(e.target.value)}
-                  className="w-full border p-2"
-                >
-                  <option value="">Select a category</option>
-                  {categories.map((category, index) => (
-                    <option key={index} value={category._id}>
-                      {category.categoryName}
-                    </option>
-                  ))}
-                </select>
-                {errors.category && (
-                  <p className="text-sm text-red-500">{errors.category}</p>
-                )}
-              </div>
-
-              <div className="w-1/2">
-                <label className="block font-semibold">Subcategory:</label>
-                <select
-                  value={productState.subCategoryID._id}
-                  onChange={(e) => updateField("subCategoryID", e.target.value)}
-                  className="w-full border p-2"
-                  disabled={!selectedCategory}
-                >
-                  <option value="">Select a subcategory</option>
-                  {subCategories.map((subCategory, index) => (
-                    <option key={index} value={subCategory._id}>
-                      {subCategory.subCategoryName}
-                    </option>
-                  ))}
-                </select>
-                {errors.subCategory && (
-                  <p className="text-sm text-red-500">{errors.subCategory}</p>
-                )}
-              </div>
-            </div>
-
-            {/* collections */}
-            {/* <div>
-              <label className="block font-semibold">Season:</label>
-              <div className="flex gap-4">
-                <div className="flex gap-2">
-                  <label className="block font-semibold">Summer</label>
-                  <input
-                    type="radio"
-                    name="season"
-                    value="summer"
-                    checked={productState.season === "summer"}
-                    onChange={(e) => updateField("season", e.target.value)}
-                  ></input>
-                </div>
-                <div className="flex gap-2">
-                  <label className="block font-semibold">Winter</label>
-                  <input
-                    type="radio"
-                    name="season"
-                    checked={productState.season === "winter"}
-                    value="winter"
-                    onChange={(e) => updateField("season", e.target.value)}
-                  ></input>
-                </div>
-                <div className="flex gap-2">
-                  <label className="block font-semibold">All</label>
-                  <input
-                    type="radio"
-                    name="season"
-                    checked={productState.season === "all"}
-                    value="all"
-                    onChange={(e) => updateField("season", e.target.value)}
-                  ></input>
-                </div>
-              </div>
-
-              {errors.collection && (
-                <p className="text-sm text-red-500">{errors.collection}</p>
-              )}
-            </div> */}
-
-            {/* Price */}
-            <div className="flex gap-10">
-              <div className="w-1/2">
-                <label className="block font-semibold">
-                  Price :{" "}
-                  <span className="text-sm font-normal text-gray-400">
-                    appears only on product card{" "}
-                  </span>
-                </label>
-                <input
-                  type="number"
-                  value={productState.price.local}
-                  onChange={(e) =>
-                    updateField("price", {
-                      ...productState.price,
-                      local: parseFloat(e.target.value),
-                    })
-                  }
-                  className="w-full border p-2"
-                />
-                {errors.localPrice && (
-                  <p className="text-sm text-red-500">{errors.localPrice}</p>
-                )}
-              </div>
-
-              {/* Compare Price */}
-              <div className="w-1/2">
-                <label className="block font-semibold">Compare Price:</label>
-                <input
-                  type="number"
-                  value={productState.comparedPrice}
-                  onChange={(e) =>
-                    updateField("comparedPrice", parseFloat(e.target.value))
-                  }
-                  className="w-full border p-2"
-                />
-              </div>
-            </div>
-
-            {/* Product Variants */}
-            <div>
-              <label className="block font-semibold">Product Variants:</label>
-              {productState.variations.map((variant, index) => (
-                <ProductVariant
-                  key={index}
-                  index={index}
-                  product={{ ...productState, _id: "" }}
-                  variant={variant}
-                  updateVariant={updateVariant}
-                  onVariantChange={updateVariant}
-                  onDeleteVariant={deleteVariant}
-                />
-              ))}
-              {errors.variations && (
-                <p className="text-sm text-red-500">{errors.variations}</p>
-              )}
+        {/* Tabs */}
+        <div className="flex flex-wrap gap-1.5 border-b border-gray-200 bg-gray-50 px-6 py-2.5">
+          {tabs.map((tab) => {
+            const active = activeTab === tab.key;
+            return (
               <button
-                onClick={addNewVariant}
-                className="px-4 py-2 text-accent underline"
-              >
-                Add Variant
-              </button>
-            </div>
-            {/* Product Details */}
-            <div className="p-4 border border-gray-200 bg-gray-50/50 rounded-lg">
-              <label className="block font-semibold mb-2">Product Details (English):</label>
-              {(!productState.productDetails || productState.productDetails.length === 0) ? (
-                <p className="text-sm text-gray-400 italic mb-2">No product details added yet.</p>
-              ) : (
-                (productState.productDetails || []).map((detail, index) => (
-                  <div key={index} className="mb-2 flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={detail}
-                      onChange={(e) => {
-                        const newDetails = [...(productState.productDetails || [])];
-                        newDetails[index] = e.target.value;
-                        updateField("productDetails", newDetails);
-                      }}
-                      className="w-full border p-2 rounded bg-white text-sm"
-                      placeholder="e.g. 100% Cotton Canvas"
-                    />
-                    <span
-                      className="cursor-pointer text-red-500 font-bold px-1"
-                      onClick={() => {
-                        const newDetails = (productState.productDetails || []).filter(
-                          (_, i) => i !== index,
-                        );
-                        updateField("productDetails", newDetails);
-                      }}
-                    >
-                      &#10006;
-                    </span>
-                  </div>
-                ))
-              )}
-              <button
+                key={tab.key}
                 type="button"
-                onClick={() =>
-                  updateField("productDetails", [
-                    ...(productState.productDetails || []),
-                    "",
-                  ])
-                }
-                className="px-4 py-2 text-secondary underline text-sm font-medium"
+                onClick={() => setActiveTab(tab.key)}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? "bg-primary text-white shadow-sm"
+                    : "bg-white text-gray-700 hover:bg-gray-100"
+                }`}
               >
-                + Add Detail (English)
+                {tab.label}
+                {tab.hasError && (
+                  <span className="ml-1.5 inline-block h-2 w-2 rounded-full bg-red-500" />
+                )}
               </button>
-            </div>
+            );
+          })}
+        </div>
 
-            {/* Arabic Product Details */}
-            <div className="mt-4 p-4 border border-amber-200 bg-amber-50/20 rounded-lg">
-              <label className="block font-semibold mb-2 flex items-center justify-between">
-                <span>Arabic Product Details:</span>
-                <span className="text-xs text-primary font-normal">تفاصيل المنتج بالعربية</span>
-              </label>
-              {(productState.translations?.ar?.productDetails || []).map((detail, index) => (
-                <div key={index} className="mb-2 flex items-center gap-2">
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-5">
+          {/* TAB 1: BASIC INFO */}
+          {activeTab === "basic" && (
+            <div className="space-y-4">
+              {/* Visibility & Type Strip */}
+              <div className="grid grid-cols-1 gap-4 rounded-xl border border-gray-200 bg-gray-50 p-4 md:grid-cols-12 md:items-center">
+                <div className="md:col-span-6">
+                  <label className="flex cursor-pointer items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={isInShop}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        updateField("showInShop", checked);
+                        if (!checked && productState.itemType === "product") {
+                          updateField("itemType", "packaging");
+                        } else if (checked && !productState.itemType) {
+                          updateField("itemType", "product");
+                        }
+                      }}
+                      className="mt-0.5 h-4 w-4"
+                    />
+                    <div>
+                      <span className="block text-sm font-semibold text-gray-900">
+                        Show in Shop
+                      </span>
+                      <span className="block text-xs text-gray-500">
+                        Uncheck for component-only items (boxes, planners, cards)
+                      </span>
+                    </div>
+                  </label>
+                </div>
+
+                <div className="md:col-span-4">
+                  <label className="mb-1 block text-xs font-semibold text-gray-700">
+                    Item Type
+                  </label>
+                  <select
+                    value={productState.itemType || "product"}
+                    onChange={(e) => updateField("itemType", e.target.value)}
+                    className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-800"
+                  >
+                    <option value="product">Shop Product</option>
+                    <option value="packaging">Packaging (Box / Bag)</option>
+                    <option value="planner">Planner</option>
+                    <option value="gift_card">Gift Card / Insert</option>
+                    <option value="addon">Add-on</option>
+                  </select>
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold text-gray-700">
+                    Order
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={productState.order ?? 0}
+                    onChange={(e) =>
+                      updateField("order", Number(e.target.value) || 0)
+                    }
+                    className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+              </div>
+
+              {/* Titles */}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-gray-700">
+                    Title (English) *
+                  </label>
+                  <input
+                    type="text"
+                    value={productState.title}
+                    onChange={(e) => updateField("title", e.target.value)}
+                    placeholder="e.g. Gehaz Bestie Planner"
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                  />
+                  {errors.title && (
+                    <p className="mt-1 text-xs text-red-600">{errors.title}</p>
+                  )}
+                </div>
+                <div>
+                  <label className="mb-1 flex items-center justify-between text-xs font-semibold text-gray-700">
+                    <span>Arabic Title</span>
+                    <span className="font-normal text-primary">
+                      عنوان المنتج بالعربية
+                    </span>
+                  </label>
                   <input
                     type="text"
                     dir="rtl"
-                    value={detail}
-                    onChange={(e) => {
-                      const newDetails = [...(productState.translations?.ar?.productDetails || [])];
-                      newDetails[index] = e.target.value;
-                      updateArabicField("productDetails", newDetails);
-                    }}
-                    className="w-full border border-amber-200 bg-white p-2 text-right rounded"
-                    placeholder="تفصيل باللغة العربية"
+                    value={productState.translations?.ar?.title || ""}
+                    onChange={(e) => updateArabicField("title", e.target.value)}
+                    className="w-full rounded-lg border border-amber-200 bg-amber-50/30 px-3 py-2 text-right text-sm"
+                    placeholder="عنوان المنتج باللغة العربية"
                   />
-                  <span
-                    className="cursor-pointer text-red-500 font-bold px-1"
-                    onClick={() => {
-                      const newDetails = (productState.translations?.ar?.productDetails || []).filter(
-                        (_, i) => i !== index,
-                      );
-                      updateArabicField("productDetails", newDetails);
-                    }}
-                  >
-                    &#10006;
-                  </span>
                 </div>
-              ))}
-              <button
-                type="button"
-                onClick={() =>
-                  updateArabicField("productDetails", [
-                    ...(productState.translations?.ar?.productDetails || []),
-                    "",
-                  ])
-                }
-                className="px-4 py-2 text-secondary underline text-sm"
-              >
-                + Add Arabic Detail / إضافة تفصيل بالعربية
-              </button>
+              </div>
+
+              {/* Shop-only fields */}
+              {isInShop && (
+                <>
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-gray-700">
+                        Description (English) *
+                      </label>
+                      <textarea
+                        value={productState.description}
+                        onChange={(e) =>
+                          updateField("description", e.target.value)
+                        }
+                        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                        rows={3}
+                      />
+                      {errors.description && (
+                        <p className="mt-1 text-xs text-red-600">
+                          {errors.description}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label className="mb-1 flex items-center justify-between text-xs font-semibold text-gray-700">
+                        <span>Arabic Description</span>
+                        <span className="font-normal text-primary">
+                          وصف المنتج بالعربية
+                        </span>
+                      </label>
+                      <textarea
+                        dir="rtl"
+                        value={productState.translations?.ar?.description || ""}
+                        onChange={(e) =>
+                          updateArabicField("description", e.target.value)
+                        }
+                        className="w-full rounded-lg border border-amber-200 bg-amber-50/30 px-3 py-2 text-right text-sm"
+                        rows={3}
+                        placeholder="وصف المنتج باللغة العربية"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-gray-700">
+                        Category *
+                      </label>
+                      <select
+                        value={selectedCategory}
+                        onChange={(e) => handleCategoryChange(e.target.value)}
+                        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
+                      >
+                        <option value="">Select a category</option>
+                        {categories.map((category) => (
+                          <option key={category._id} value={category._id}>
+                            {category.categoryName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-gray-700">
+                        Subcategory *
+                      </label>
+                      <select
+                        value={
+                          typeof productState.subCategoryID === "string"
+                            ? productState.subCategoryID
+                            : productState.subCategoryID?._id || ""
+                        }
+                        onChange={(e) => {
+                          const found = subCategories.find(
+                            (s) => s._id === e.target.value,
+                          );
+                          updateField(
+                            "subCategoryID",
+                            found || ({ _id: e.target.value } as SubCategory),
+                          );
+                        }}
+                        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm disabled:bg-gray-100"
+                        disabled={!selectedCategory}
+                      >
+                        <option value="">Select a subcategory</option>
+                        {subCategories.map((subCategory) => (
+                          <option key={subCategory._id} value={subCategory._id}>
+                            {subCategory.subCategoryName}
+                          </option>
+                        ))}
+                      </select>
+                      {errors.subCategory && (
+                        <p className="mt-1 text-xs text-red-600">
+                          {errors.subCategory}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-gray-700">
+                    <input
+                      type="checkbox"
+                      checked={productState.featured}
+                      onChange={(e) =>
+                        updateField("featured", e.target.checked)
+                      }
+                      className="h-4 w-4"
+                    />
+                    <span>Featured product in shop</span>
+                  </label>
+                </>
+              )}
             </div>
+          )}
 
-            {/* Product Care */}
-            {/* <div>
-  <label className="block font-semibold">Product Care:</label>
-  {productState.productCare.map((care, index) => (
-    <div key={index} className="flex items-center gap-2 mb-2">
-      <input
-        type="text"
-        value={care}
-        onChange={(e) => {
-          const newCare = [...productState.productCare];
-          newCare[index] = e.target.value;
-          updateField("productCare", newCare);
-        }}
-        className="border p-2 w-full"
-      />
-      <span 
-        className="cursor-pointer text-red-500" 
-        onClick={() => {
-          const newCare = productState.productCare.filter((_, i) => i !== index);
-          updateField("productCare", newCare);
-        }}
-      >
-        &#10006;
-      </span>
-    </div>
-  ))}
-  <button 
-    onClick={() => updateField("productCare", [...productState.productCare, ""])} 
-    className="underline text-primary px-4 py-2"
-  >
-    Add More
-  </button>
-</div> */}
-          </div>
+          {/* TAB 2: PRICING */}
+          {activeTab === "pricing" && (
+            <div className="space-y-4">
+              {!isInShop && (
+                <div className="rounded-lg border border-purple-200 bg-purple-50 px-4 py-3 text-xs text-purple-800">
+                  This item is set to <strong>Component Only</strong>. Pricing
+                  is optional and can stay at 0 LE.
+                </div>
+              )}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-gray-700">
+                    Price (LE) {isInShop ? "*" : "(optional)"}
+                    <span className="ml-1 font-normal text-gray-400">
+                      (shown on product card)
+                    </span>
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={productState.price.local}
+                    onChange={(e) =>
+                      updateField("price", {
+                        ...productState.price,
+                        local: parseFloat(e.target.value) || 0,
+                      })
+                    }
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                  />
+                  {errors.localPrice && (
+                    <p className="mt-1 text-xs text-red-600">
+                      {errors.localPrice}
+                    </p>
+                  )}
+                </div>
 
-          {/* Buttons */}
-          <div className="mt-6 flex justify-around">
-            <button
-              className="rounded-2xl border-[1px] bg-secondary px-4 py-2 text-creamey"
-              onClick={addProduct}
-            >
-              Add Product
-            </button>
-            <button
-              className="rounded-2xl border-[1px] border-secondary px-4 py-2 text-secondary"
-              onClick={() => setModalOpen(false)}
-            >
-              Cancel
-            </button>
-          </div>
+                {isInShop && (
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-gray-700">
+                      Compare Price (LE)
+                      <span className="ml-1 font-normal text-gray-400">
+                        (original price before discount)
+                      </span>
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={productState.comparedPrice}
+                      onChange={(e) =>
+                        updateField(
+                          "comparedPrice",
+                          parseFloat(e.target.value) || 0,
+                        )
+                      }
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: STOCK & IMAGES */}
+          {activeTab === "variants" && (
+            <ProductStockEditor
+              product={{ ...productState, _id: "" }}
+              variations={productState.variations}
+              onChangeVariations={(next) => updateField("variations", next)}
+              updateVariant={updateVariant}
+              deleteVariant={deleteVariant}
+              error={errors.variations}
+            />
+          )}
+
+          {/* TAB 4: DETAILS (EN / AR) */}
+          {activeTab === "details" && isInShop && (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-gray-200 bg-gray-50/50 p-4">
+                <label className="mb-2 block text-xs font-bold uppercase text-gray-700">
+                  Product Details (English)
+                </label>
+                {!productState.productDetails ||
+                productState.productDetails.length === 0 ? (
+                  <p className="mb-2 text-xs italic text-gray-400">
+                    No product details added yet.
+                  </p>
+                ) : (
+                  productState.productDetails.map((detail, index) => (
+                    <div key={index} className="mb-2 flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={detail}
+                        onChange={(e) => {
+                          const newDetails = [
+                            ...(productState.productDetails || []),
+                          ];
+                          newDetails[index] = e.target.value;
+                          updateField("productDetails", newDetails);
+                        }}
+                        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm"
+                        placeholder="e.g. 100% Cotton Canvas"
+                      />
+                      <button
+                        type="button"
+                        className="rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
+                        onClick={() => {
+                          const newDetails = (
+                            productState.productDetails || []
+                          ).filter((_, i) => i !== index);
+                          updateField("productDetails", newDetails);
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateField("productDetails", [
+                      ...(productState.productDetails || []),
+                      "",
+                    ])
+                  }
+                  className="mt-1 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50"
+                >
+                  + Add Detail (English)
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-amber-200 bg-amber-50/20 p-4">
+                <label className="mb-2 flex items-center justify-between text-xs font-bold uppercase text-gray-700">
+                  <span>Arabic Product Details</span>
+                  <span className="font-normal text-primary">
+                    تفاصيل المنتج بالعربية
+                  </span>
+                </label>
+                {(productState.translations?.ar?.productDetails || []).map(
+                  (detail, index) => (
+                    <div key={index} className="mb-2 flex items-center gap-2">
+                      <input
+                        type="text"
+                        dir="rtl"
+                        value={detail}
+                        onChange={(e) => {
+                          const newDetails = [
+                            ...(productState.translations?.ar?.productDetails ||
+                              []),
+                          ];
+                          newDetails[index] = e.target.value;
+                          updateArabicField("productDetails", newDetails);
+                        }}
+                        className="w-full rounded-lg border border-amber-200 bg-white px-3 py-1.5 text-right text-sm"
+                        placeholder="تفصيل باللغة العربية"
+                      />
+                      <button
+                        type="button"
+                        className="rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
+                        onClick={() => {
+                          const newDetails = (
+                            productState.translations?.ar?.productDetails || []
+                          ).filter((_, i) => i !== index);
+                          updateArabicField("productDetails", newDetails);
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ),
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateArabicField("productDetails", [
+                      ...(productState.translations?.ar?.productDetails || []),
+                      "",
+                    ])
+                  }
+                  className="mt-1 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-amber-50"
+                >
+                  + Add Arabic Detail / إضافة تفصيل بالعربية
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Sticky Footer */}
+        <div className="flex items-center justify-end gap-2 border-t border-gray-200 bg-gray-50 px-6 py-3.5">
+          <button
+            type="button"
+            className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50"
+            onClick={() => setModalOpen(false)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={submitting}
+            className="rounded-lg bg-primary px-5 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+            onClick={addProduct}
+          >
+            {submitting ? "Adding..." : "Add Product"}
+          </button>
         </div>
       </div>
-    )
+    </div>
   );
 };
 

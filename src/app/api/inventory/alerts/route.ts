@@ -4,6 +4,24 @@ import productsModel from "@/app/models/productsModel";
 import packageModel from "@/app/models/packageModel";
 import { getAuthenticatedAdmin } from "@/lib/adminAuth";
 
+function pickProductImage(prod: any, variant: any): string {
+  const fromList = (list: any[]) =>
+    Array.isArray(list)
+      ? list.find((m: any) => m?.url && m?.type !== "video")?.url ||
+        list.find((m: any) => m?.url)?.url ||
+        ""
+      : "";
+
+  const direct = fromList(variant?.images) || fromList(variant?.mobImages);
+  if (direct) return direct;
+
+  for (const v of prod?.variations || []) {
+    const fallback = fromList(v?.images) || fromList(v?.mobImages);
+    if (fallback) return fallback;
+  }
+  return "";
+}
+
 // GET /api/inventory/alerts — Active low-stock & out-of-stock items
 export async function GET(req: NextRequest) {
   const admin = getAuthenticatedAdmin(req);
@@ -62,6 +80,7 @@ export async function GET(req: NextRequest) {
               severity: isOut ? "out_of_stock" : "low_stock",
               lastLowStockAlertAt: attr.lastLowStockAlertAt || null,
               usedInPackages: packageUsageMap.get(pid) || [],
+              imageUrl: pickProductImage(prod, variant),
             });
           }
         }

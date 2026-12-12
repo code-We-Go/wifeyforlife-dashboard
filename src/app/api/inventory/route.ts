@@ -18,6 +18,25 @@ function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function pickProductImage(prod: any, variant: any): string {
+  const fromList = (list: any[]) =>
+    Array.isArray(list)
+      ? list.find((m: any) => m?.url && m?.type !== "video")?.url ||
+        list.find((m: any) => m?.url)?.url ||
+        ""
+      : "";
+
+  const direct =
+    fromList(variant?.images) || fromList(variant?.mobImages);
+  if (direct) return direct;
+
+  for (const v of prod?.variations || []) {
+    const fallback = fromList(v?.images) || fromList(v?.mobImages);
+    if (fallback) return fallback;
+  }
+  return "";
+}
+
 // GET /api/inventory — List all inventory items with flattened SKU rows + summary stats
 export async function GET(req: NextRequest) {
   const { admin, reason } = checkAdminAuth(req);
@@ -148,7 +167,7 @@ export async function GET(req: NextRequest) {
             bundleComponentsCount: Array.isArray(prod.bundleComponents)
               ? prod.bundleComponents.length
               : 0,
-            imageUrl: variant.images?.[0]?.url || "",
+            imageUrl: pickProductImage(prod, variant),
           });
         }
       }

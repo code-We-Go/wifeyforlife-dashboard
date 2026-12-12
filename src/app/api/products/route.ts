@@ -152,52 +152,210 @@ export async function PUT(request: NextRequest) {
     return Response.json({ error: error.message }, { status: 500 });
   }
 }
+const ALLOWED_ITEM_TYPES = new Set([
+  "product",
+  "packaging",
+  "planner",
+  "gift_card",
+  "addon",
+]);
+
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function getProductStockInfo(prod: any) {
+  let totalStock = 0;
+  let hasLow = false;
+  let hasAnyAttr = false;
+
+  for (const v of prod?.variations || []) {
+    for (const a of v?.attributes || []) {
+      hasAnyAttr = true;
+      const st = Number(a?.stock) || 0;
+      totalStock += st;
+      if (
+        st > 0 &&
+        typeof a?.lowStockThreshold === "number" &&
+        st <= a.lowStockThreshold
+      ) {
+        hasLow = true;
+      }
+    }
+  }
+
+  const isOut = !hasAnyAttr || totalStock <= 0;
+  const isLow = !isOut && hasLow;
+  return { totalStock, isOut, isLow };
+}
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
-  const page = parseInt(searchParams.get("page") || "1", 10);
-  const search = searchParams.get("search") || "";
+  const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1);
+  const search = (searchParams.get("search") || "").trim();
   const all = searchParams.get("all") === "true";
-  const limit = all ? 0 : 10; // If all is true, don't limit the results
+  const showInShopParam = searchParams.get("showInShop") || "all";
+  const itemTypeParam = searchParams.get("itemType") || "all";
+  const categoryId = (searchParams.get("categoryId") || "").trim();
+  const stockStatus = searchParams.get("stockStatus") || "all";
+  const sortParam = searchParams.get("sort") || "default";
+  const includeSummary = searchParams.get("includeSummary") === "true";
+  const requestedLimit = parseInt(searchParams.get("limit") || "10", 10);
+  const limit = all ? 0 : Math.min(100, Math.max(1, requestedLimit || 10));
   const skip = all ? 0 : (page - 1) * limit;
 
   try {
-    // Create search query
-    const searchQuery = search
-      ? { title: { $regex: search, $options: "i" } }
-      : {};
+    await ConnectDB();
 
-    // First get total count with search filter
-    const totalProducts = await productsModel.countDocuments(searchQuery);
+    const query: Record<string, any> = {};
 
-    // Then get products with search filter and proper sorting
-    console.log("Registered models:", Object.keys(mongoose.models));
-    const products = await productsModel
-      .find(searchQuery)
-      .populate({
-        path: "subCategoryID",
-        model: "subCategories",
-        options: { strictPopulate: false },
-        // Handle orphaned subcategories by using match to filter out invalid references
-        // match: { _id: { $exists: true } },
-        populate: {
-          path: "categoryID",
-          model: "categories",
-          options: { strictPopulate: false },
-          // Handle orphaned categories as well
-          // match: { _id: { $exists: true } }
+    if (search) {
+      const rx = new RegExp(escapeRegex(search), "i");
+      query.$and = [
+        ...(query.$and || []),
+        {
+          $or: [
+            { title: rx },
+            { "translations.ar.title": rx },
+            { "variations.attributes.sku": rx },
+          ],
         },
-      })
-      .sort({ order: -1, createdAt: -1 })
-      .skip(skip)
-      .limit(limit);
+      ];
+    }
 
-    // Log products info for debugging
-    console.log("Total products fetched:", products.length);
-    if (products.length > 0 && products[0].subCategoryID) {
-      console.log(
-        "Sample product subCategoryID:",
-        products[0].subCategoryID,
-      );
+    if (showInShopParam === "true") {
+      query.showInShop = { $ne: false };
+    } else if (showInShopParam === "false") {
+      query.showInShop = false;
+    }
+
+    if (itemTypeParam !== "all" && ALLOWED_ITEM_TYPES.has(itemTypeParam)) {
+      if (itemTypeParam === "product") {
+        query.$and = [
+          ...(query.$and || []),
+          {
+            $or: [
+              { itemType: "product" },
+              { itemType: { $exists: false } },
+            ],
+          },
+        ];
+      } else {
+        query.itemType = itemTypeParam;
+      }
+    }
+
+    if (categoryId && mongoose.Types.ObjectId.isValid(categoryId)) {
+      const subCatIds = await subCategoryModel
+        .find({ categoryID: new mongoose.Types.ObjectId(categoryId) })
+        .distinct("_id");
+      query.subCategoryID = { $in: subCatIds };
+    }
+
+    const needsInMemoryStockPass =
+      stockStatus !== "all" ||
+      sortParam === "stock_asc" ||
+      sortParam === "stock_desc";
+
+    let sortSpec: Record<string, 1 | -1> = { order: -1, createdAt: -1 };
+    if (sortParam === "newest") sortSpec = { createdAt: -1 };
+    else if (sortParam === "title_asc") sortSpec = { title: 1 };
+    else if (sortParam === "price_asc") sortSpec = { "price.local": 1 };
+    else if (sortParam === "price_desc") sortSpec = { "price.local": -1 };
+
+    let products: any[] = [];
+    let totalProducts = 0;
+
+    if (needsInMemoryStockPass) {
+      const matched = await productsModel
+        .find(query)
+        .populate({
+          path: "subCategoryID",
+          model: "subCategories",
+          options: { strictPopulate: false },
+          populate: {
+            path: "categoryID",
+            model: "categories",
+            options: { strictPopulate: false },
+          },
+        })
+        .sort(sortSpec)
+        .lean();
+
+      let filtered = matched.filter((p: any) => {
+        const info = getProductStockInfo(p);
+        if (stockStatus === "out_of_stock") return info.isOut;
+        if (stockStatus === "low_stock") return info.isLow;
+        if (stockStatus === "in_stock") return !info.isOut;
+        return true;
+      });
+
+      if (sortParam === "stock_asc") {
+        filtered.sort(
+          (a: any, b: any) =>
+            getProductStockInfo(a).totalStock - getProductStockInfo(b).totalStock
+        );
+      } else if (sortParam === "stock_desc") {
+        filtered.sort(
+          (a: any, b: any) =>
+            getProductStockInfo(b).totalStock - getProductStockInfo(a).totalStock
+        );
+      }
+
+      totalProducts = filtered.length;
+      products = all ? filtered : filtered.slice(skip, skip + limit);
+    } else {
+      totalProducts = await productsModel.countDocuments(query);
+      products = await productsModel
+        .find(query)
+        .populate({
+          path: "subCategoryID",
+          model: "subCategories",
+          options: { strictPopulate: false },
+          populate: {
+            path: "categoryID",
+            model: "categories",
+            options: { strictPopulate: false },
+          },
+        })
+        .sort(sortSpec)
+        .skip(skip)
+        .limit(limit);
+    }
+
+    let summary:
+      | {
+          total: number;
+          inShop: number;
+          componentOnly: number;
+          outOfStock: number;
+          lowStock: number;
+        }
+      | undefined;
+
+    if (includeSummary) {
+      const allForStats = await productsModel
+        .find({})
+        .select("showInShop variations.attributes.stock variations.attributes.lowStockThreshold")
+        .lean();
+      let inShop = 0;
+      let componentOnly = 0;
+      let outOfStock = 0;
+      let lowStock = 0;
+      for (const p of allForStats as any[]) {
+        if (p.showInShop === false) componentOnly++;
+        else inShop++;
+        const info = getProductStockInfo(p);
+        if (info.isOut) outOfStock++;
+        else if (info.isLow) lowStock++;
+      }
+      summary = {
+        total: allForStats.length,
+        inShop,
+        componentOnly,
+        outOfStock,
+        lowStock,
+      };
     }
 
     return NextResponse.json(
@@ -205,7 +363,8 @@ export async function GET(req: Request) {
         data: products,
         total: totalProducts,
         currentPage: page,
-        totalPages: all ? 1 : Math.ceil(totalProducts / limit),
+        totalPages: all ? 1 : Math.max(1, Math.ceil(totalProducts / limit)),
+        ...(summary ? { summary } : {}),
       },
       { status: 200 },
     );

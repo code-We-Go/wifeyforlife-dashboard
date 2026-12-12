@@ -178,15 +178,14 @@ const ProductVariant = ({
       >
         ×
       </button>
-      <h3 className="mb-4 font-semibold">Variant {index + 1}</h3>
+      <h3 className="mb-4 font-semibold">Option Group {index + 1}</h3>
 
-      {/* Variant Name */}
+      {/* Option Group Name */}
       <div className="mb-4">
         <label className="block font-semibold">
-          Variant Name:{" "}
+          Option Group Name:{" "}
           <span className="text-sm font-normal text-gray-400">
-            ex: Size,Color (doesn&apos;t appear on website on your demand ,but
-            don&apos;t let it empty. )
+            e.g. Color, Edition, Size
           </span>
         </label>
         <input
@@ -197,7 +196,7 @@ const ProductVariant = ({
             onVariantChange(index, "attributeName", e.target.value);
           }}
           className="w-full border p-2"
-          placeholder="e.g., Default Variant"
+          placeholder="e.g., Edition or Color"
         />
       </div>
 
@@ -219,22 +218,22 @@ const ProductVariant = ({
         />
       </div> */}
 
-      {/* Attributes */}
+      {/* Options */}
       <div className="mb-4">
-        <label className="block font-semibold">Attributes:</label>
+        <label className="block font-semibold">Options:</label>
         {attributes.map((attr, attrIndex) => (
           <div key={attrIndex} className="mb-2 flex items-start gap-2">
             <div className="flex flex-1 gap-2">
               <div className="flex-1">
                 <label className="block text-xs font-semibold">
-                  Name{" "}
+                  Option Name{" "}
                   <span className="font-normal text-gray-500">
-                    ex: notebook only,notebook with stickers
+                    e.g. Arabic, English, Pink, Large
                   </span>
                 </label>
                 <input
                   type="text"
-                  placeholder="Attribute Name"
+                  placeholder="Option Name"
                   value={attr.name}
                   onChange={(e) =>
                     updateAttribute(attrIndex, "name", e.target.value)
