@@ -8,7 +8,7 @@ import toast, { Toaster } from "react-hot-toast";
 import OrderFulfillmentRulesTab from "@/components/OrderFulfillmentRulesTab";
 import MergeItemsModal from "@/components/MergeItemsModal";
 
-type TabKey = "stock" | "alerts" | "package_boms" | "order_rules" | "movements" | "settings";
+type TabKey = "stock" | "alerts" | "order_rules" | "movements" | "settings";
 
 interface InventoryRow {
   productId: string;
@@ -25,29 +25,6 @@ interface InventoryRow {
   usedInPackages: string[];
   bundleComponentsCount: number;
   imageUrl?: string;
-}
-
-interface PackageBomItem {
-  productId: string;
-  variantName?: string;
-  attributeName?: string;
-  quantity: number;
-  edition: "all" | "ar" | "en";
-  onlyWhenGift: boolean;
-  outletMode: "all" | "outlet_only" | "standard_only";
-  onlyOnProcess: ("new" | "renew" | "upgrade")[];
-  variantSource?: "fixed" | "edition";
-  optionMap?: { value: string; variantName?: string; attributeName: string }[];
-}
-
-interface PackageDoc {
-  _id: string;
-  name: string;
-  slug?: string;
-  tier?: string;
-  enableArabicEdition?: boolean;
-  enableOutlet?: boolean;
-  inventoryComponents: PackageBomItem[];
 }
 
 interface MovementDoc {
@@ -102,12 +79,6 @@ export default function InventoryPage() {
 
   // Alerts tab state
   const [alerts, setAlerts] = useState<any[]>([]);
-
-  // Package BOMs tab state
-  const [packages, setPackages] = useState<PackageDoc[]>([]);
-  const [selectedPackageId, setSelectedPackageId] = useState<string>("");
-  const [bomDraft, setBomDraft] = useState<PackageBomItem[]>([]);
-  const [savingBom, setSavingBom] = useState(false);
 
   // Movements tab state
   const [movements, setMovements] = useState<MovementDoc[]>([]);
@@ -194,36 +165,6 @@ export default function InventoryPage() {
     }
   }, []);
 
-  const fetchPackages = useCallback(async () => {
-    try {
-      const res = await axios.get("/api/inventory/package-bom");
-      const list: PackageDoc[] = res.data.data || [];
-      setPackages(list);
-      if (list.length > 0 && !selectedPackageId) {
-        setSelectedPackageId(list[0]._id);
-        setBomDraft(
-          (list[0].inventoryComponents || []).map((c) => ({
-            productId: String(c.productId),
-            variantName: c.variantName || "",
-            attributeName: c.attributeName || "",
-            quantity: c.quantity || 1,
-            edition: c.edition || "all",
-            onlyWhenGift: Boolean(c.onlyWhenGift),
-            outletMode: c.outletMode || "all",
-            onlyOnProcess:
-              Array.isArray(c.onlyOnProcess) && c.onlyOnProcess.length > 0
-                ? c.onlyOnProcess
-                : ["new"],
-            variantSource: c.variantSource === "edition" ? "edition" : "fixed",
-            optionMap: Array.isArray(c.optionMap) ? c.optionMap : [],
-          }))
-        );
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  }, [selectedPackageId]);
-
   const fetchMovements = useCallback(async () => {
     try {
       const params = new URLSearchParams({
@@ -256,10 +197,9 @@ export default function InventoryPage() {
   }, [fetchInventory, fetchAlerts]);
 
   useEffect(() => {
-    if (activeTab === "package_boms" || activeTab === "order_rules") fetchPackages();
     if (activeTab === "movements") fetchMovements();
     if (activeTab === "settings") fetchSettings();
-  }, [activeTab, fetchPackages, fetchMovements, fetchSettings]);
+  }, [activeTab, fetchMovements, fetchSettings]);
 
   const rowKey = (r: InventoryRow) =>
     `${r.productId}::${r.variantName}::${r.attributeName}`;
@@ -454,81 +394,6 @@ export default function InventoryPage() {
     }
   };
 
-  const handleSelectPackage = (pkgId: string) => {
-    setSelectedPackageId(pkgId);
-    const pkg = packages.find((p) => p._id === pkgId);
-    setBomDraft(
-      (pkg?.inventoryComponents || []).map((c) => ({
-        productId: String(c.productId),
-        variantName: c.variantName || "",
-        attributeName: c.attributeName || "",
-        quantity: c.quantity || 1,
-        edition: c.edition || "all",
-        onlyWhenGift: Boolean(c.onlyWhenGift),
-        outletMode: c.outletMode || "all",
-        onlyOnProcess:
-          Array.isArray(c.onlyOnProcess) && c.onlyOnProcess.length > 0
-            ? c.onlyOnProcess
-            : ["new"],
-        variantSource: c.variantSource === "edition" ? "edition" : "fixed",
-        optionMap: Array.isArray(c.optionMap) ? c.optionMap : [],
-      }))
-    );
-  };
-
-  const buildAutoEditionMapping = (pid: string) => {
-    const attrs = rows.filter((r) => r.productId === pid);
-    if (attrs.length <= 1) {
-      return { variantSource: "fixed" as const, optionMap: [] as { value: string; variantName?: string; attributeName: string }[] };
-    }
-    const guess = (re: RegExp) => attrs.find((r) => re.test(r.attributeName));
-    const ar = guess(/arab|عرب|\bar\b/i);
-    const en = guess(/eng|\ben\b/i);
-    const optionMap = [
-      ar && { value: "ar", variantName: ar.variantName, attributeName: ar.attributeName },
-      en && { value: "en", variantName: en.variantName, attributeName: en.attributeName },
-    ].filter(Boolean) as { value: string; variantName?: string; attributeName: string }[];
-    return { variantSource: "edition" as const, optionMap };
-  };
-
-  const handleAddBomRow = () => {
-    const firstRow = rows[0];
-    const auto = firstRow ? buildAutoEditionMapping(firstRow.productId) : { variantSource: "fixed" as const, optionMap: [] };
-    setBomDraft((prev) => [
-      ...prev,
-      {
-        productId: firstRow?.productId || "",
-        variantName: firstRow?.variantName || "",
-        attributeName: firstRow?.attributeName || "",
-        quantity: 1,
-        edition: "all",
-        onlyWhenGift: false,
-        outletMode: "all",
-        onlyOnProcess: ["new"],
-        variantSource: auto.variantSource,
-        optionMap: auto.optionMap,
-      },
-    ]);
-  };
-
-  const handleSaveBom = async () => {
-    if (!selectedPackageId) return;
-    setSavingBom(true);
-    try {
-      await axios.put("/api/inventory/package-bom", {
-        packageId: selectedPackageId,
-        inventoryComponents: bomDraft,
-      });
-      toast.success("Package components saved!");
-      fetchPackages();
-      fetchInventory();
-    } catch (err) {
-      toast.error("Failed to save package BOM");
-    } finally {
-      setSavingBom(false);
-    }
-  };
-
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingSettings(true);
@@ -555,15 +420,15 @@ export default function InventoryPage() {
   return (
     <DefaultLayout>
       <Toaster position="top-right" />
-      <div className="min-h-screen w-full space-y-6 p-4 md:p-6">
+      <div className="min-h-screen bg-whiten w-full space-y-6 p-4 md:p-6">
         {/* Header */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">
-              Inventory & Package Components
+              Inventory
             </h1>
             <p className="text-sm text-gray-500">
-              Track standalone products &amp; component-only supplies (boxes, gift cards, planners), set per-item low-stock alerts, and manage package BOMs.
+              Track standalone products &amp; fulfillment supplies (boxes, cards, planners), set low-stock alerts, and manage default order items.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -659,17 +524,17 @@ export default function InventoryPage() {
           </div>
 
           <div
-            onClick={() => setActiveTab("package_boms")}
+            onClick={() => setActiveTab("order_rules")}
             className="cursor-pointer rounded-xl border border-gray-200 bg-white p-4 shadow-sm transition hover:border-primary/40"
           >
             <div className="text-sm text-gray-500">
-              Packages
+              Default Order Items
             </div>
             <div className="mt-2 text-2xl font-bold text-gray-900">
               Configure
             </div>
             <div className="text-xs text-gray-500">
-              Map boxes, planners &amp; gift cards to packages
+              Set default boxes, cards &amp; items deducted per order
             </div>
           </div>
         </div>
@@ -682,7 +547,6 @@ export default function InventoryPage() {
               key: "alerts",
               label: `Low-Stock Alerts (${alerts.length})`,
             },
-            { key: "package_boms", label: "Packages" },
             { key: "order_rules", label: "Order Rules" },
             { key: "movements", label: "Movement History" },
             { key: "settings", label: "Alert Settings" },
@@ -759,20 +623,19 @@ export default function InventoryPage() {
                     <th className="px-4 py-3">Visibility &amp; Type</th>
                     <th className="px-4 py-3 text-center">Stock</th>
                     <th className="px-4 py-3">Alert Threshold</th>
-                    <th className="px-4 py-3">Used In Packages</th>
                     <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {loading ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
+                      <td colSpan={5} className="px-4 py-8 text-center text-gray-500">
                         Loading inventory...
                       </td>
                     </tr>
                   ) : rows.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
+                      <td colSpan={5} className="px-4 py-8 text-center text-gray-500">
                         No inventory items match the current filters.
                       </td>
                     </tr>
@@ -866,11 +729,6 @@ export default function InventoryPage() {
                               </button>
                             </div>
                           </td>
-                          <td className="px-4 py-3 text-xs text-gray-600">
-                            {row.usedInPackages.length > 0
-                              ? row.usedInPackages.join(", ")
-                              : "—"}
-                          </td>
                           <td className="px-4 py-3 text-right">
                             <button
                               onClick={() => {
@@ -947,9 +805,6 @@ export default function InventoryPage() {
                               ? a.lowStockThreshold
                               : "—"}
                           </strong>
-                          {a.usedInPackages?.length > 0 && (
-                            <> | Used in: {a.usedInPackages.join(", ")}</>
-                          )}
                         </p>
                       </div>
                     </div>
@@ -984,409 +839,6 @@ export default function InventoryPage() {
           </div>
         )}
 
-        {/* TAB 3: PACKAGE BOMS */}
-        {activeTab === "package_boms" && (
-          <div className="space-y-4 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-3">
-                <label className="text-sm font-semibold text-gray-700">
-                  Select Package:
-                </label>
-                <select
-                  value={selectedPackageId}
-                  onChange={(e) => handleSelectPackage(e.target.value)}
-                  className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium"
-                >
-                  {packages.map((pkg) => (
-                    <option key={pkg._id} value={pkg._id}>
-                      {pkg.name} {pkg.tier ? `(${pkg.tier})` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={handleAddBomRow}
-                  className="rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50"
-                >
-                  + Add Component
-                </button>
-                <button
-                  onClick={handleSaveBom}
-                  disabled={savingBom || !selectedPackageId}
-                  className="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
-                >
-                  {savingBom ? "Saving..." : "Save Package Components"}
-                </button>
-              </div>
-            </div>
-
-            {bomDraft.length === 0 ? (
-              <p className="py-8 text-center text-sm text-gray-500">
-                No inventory components attached to this package yet. Click &quot;Add Component&quot; to map boxes, planners, or gift cards.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {bomDraft.map((comp, idx) => (
-                  <div
-                    key={idx}
-                    className="grid grid-cols-1 gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3 md:grid-cols-12 md:items-end"
-                  >
-                    <div className="md:col-span-4">
-                      <label className="block text-xs font-medium text-gray-600">
-                        {comp.variantSource === "edition" ? "Product" : "Item / SKU"}
-                      </label>
-                      {comp.variantSource === "edition" ? (
-                        (() => {
-                          const uniqueProducts = Array.from(
-                            rows.reduce((map, r) => {
-                              const existing = map.get(r.productId);
-                              if (existing) {
-                                existing.count += 1;
-                                existing.totalStock += r.stock;
-                              } else {
-                                map.set(r.productId, {
-                                  productId: r.productId,
-                                  title: r.title,
-                                  count: 1,
-                                  totalStock: r.stock,
-                                  firstVariant: r.variantName,
-                                  firstAttribute: r.attributeName,
-                                });
-                              }
-                              return map;
-                            }, new Map<string, { productId: string; title: string; count: number; totalStock: number; firstVariant: string; firstAttribute: string }>())
-                              .values()
-                          );
-                          return (
-                            <select
-                              value={comp.productId}
-                              onChange={(e) => {
-                                const pid = e.target.value;
-                                const attrs = rows.filter((r) => r.productId === pid);
-                                const first = attrs[0];
-                                const canStillMap = attrs.length > 1;
-                                const guess = (re: RegExp) =>
-                                  attrs.find((r) => re.test(r.attributeName));
-                                const ar = guess(/arab|عرب|\bar\b/i);
-                                const en = guess(/eng|\ben\b/i);
-                                const auto = [
-                                  ar && { value: "ar", variantName: ar.variantName, attributeName: ar.attributeName },
-                                  en && { value: "en", variantName: en.variantName, attributeName: en.attributeName },
-                                ].filter(Boolean) as { value: string; variantName?: string; attributeName: string }[];
-
-                                setBomDraft((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx
-                                      ? {
-                                        ...item,
-                                        productId: pid,
-                                        variantName: first?.variantName || "",
-                                        attributeName: first?.attributeName || "",
-                                        variantSource: canStillMap ? "edition" : "fixed",
-                                        optionMap: canStillMap ? auto : [],
-                                      }
-                                      : item
-                                  )
-                                );
-                              }}
-                              className="mt-1 w-full rounded border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium"
-                            >
-                              <option value="">Select a product...</option>
-                              {uniqueProducts.map((p) => (
-                                <option key={p.productId} value={p.productId}>
-                                  {p.title} ({p.count} {p.count === 1 ? "version" : "versions"} — Total Stock: {p.totalStock})
-                                </option>
-                              ))}
-                            </select>
-                          );
-                        })()
-                      ) : (
-                        <select
-                          value={`${comp.productId}::${comp.variantName || ""}::${comp.attributeName || ""}`}
-                          onChange={(e) => {
-                            const [pid, vName, aName] = e.target.value.split("::");
-                            setBomDraft((prev) =>
-                              prev.map((item, i) => {
-                                if (i !== idx) return item;
-                                const switchedProduct = item.productId !== pid;
-                                const auto = switchedProduct ? buildAutoEditionMapping(pid) : null;
-                                return {
-                                  ...item,
-                                  productId: pid,
-                                  variantName: vName,
-                                  attributeName: aName,
-                                  ...(auto
-                                    ? {
-                                      variantSource: auto.variantSource,
-                                      optionMap: auto.optionMap,
-                                      ...(auto.variantSource === "edition" ? { edition: "all" as const } : {}),
-                                    }
-                                    : {}),
-                                };
-                              })
-                            );
-                          }}
-                          className="mt-1 w-full rounded border border-gray-300 bg-white px-2.5 py-1.5 text-xs"
-                        >
-                          <option value="::::">Select an item...</option>
-                          {rows.map((r) => (
-                            <option
-                              key={rowKey(r)}
-                              value={`${r.productId}::${r.variantName}::${r.attributeName}`}
-                            >
-                              {r.title} ({r.variantName ? `${r.variantName} / ` : ""}
-                              {r.attributeName}) — Stock: {r.stock}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                    </div>
-
-                    <div className="md:col-span-1">
-                      <label className="block text-xs font-medium text-gray-600">
-                        Qty
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={comp.quantity}
-                        onChange={(e) =>
-                          setBomDraft((prev) =>
-                            prev.map((item, i) =>
-                              i === idx
-                                ? {
-                                  ...item,
-                                  quantity: Math.max(1, Number(e.target.value) || 1),
-                                }
-                                : item
-                            )
-                          )
-                        }
-                        className="mt-1 w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-xs"
-                      />
-                    </div>
-
-                    <div className="md:col-span-2">
-                      <label className="block text-xs font-medium text-gray-600">
-                        Edition Rule
-                      </label>
-                      <select
-                        value={comp.variantSource === "edition" ? "all" : comp.edition}
-                        disabled={comp.variantSource === "edition"}
-                        title={
-                          comp.variantSource === "edition"
-                            ? "Not needed: this line follows the edition toggle"
-                            : ""
-                        }
-                        onChange={(e) =>
-                          setBomDraft((prev) =>
-                            prev.map((item, i) =>
-                              i === idx
-                                ? {
-                                  ...item,
-                                  edition: e.target.value as "all" | "ar" | "en",
-                                }
-                                : item
-                            )
-                          )
-                        }
-                        className="mt-1 w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-xs"
-                      >
-                        <option value="all">All Editions</option>
-                        <option value="ar">Arabic Only (ar)</option>
-                        <option value="en">English Only (en)</option>
-                      </select>
-                    </div>
-
-                    <div className="md:col-span-2">
-                      <label className="block text-xs font-medium text-gray-600">
-                        Outlet Rule
-                      </label>
-                      <select
-                        value={comp.outletMode}
-                        onChange={(e) =>
-                          setBomDraft((prev) =>
-                            prev.map((item, i) =>
-                              i === idx
-                                ? {
-                                  ...item,
-                                  outletMode: e.target.value as
-                                    | "all"
-                                    | "outlet_only"
-                                    | "standard_only",
-                                }
-                                : item
-                            )
-                          )
-                        }
-                        className="mt-1 w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-xs"
-                      >
-                        <option value="all">All</option>
-                        <option value="standard_only">Standard Only</option>
-                        <option value="outlet_only">Outlet Only</option>
-                      </select>
-                    </div>
-
-                    {/* <div className="md:col-span-2 flex items-center gap-2 pb-1.5">
-                      <input
-                        id={`gift-${idx}`}
-                        type="checkbox"
-                        checked={comp.onlyWhenGift}
-                        onChange={(e) =>
-                          setBomDraft((prev) =>
-                            prev.map((item, i) =>
-                              i === idx
-                                ? { ...item, onlyWhenGift: e.target.checked }
-                                : item
-                            )
-                          )
-                        }
-                      />
-                      <label
-                        htmlFor={`gift-${idx}`}
-                        className="text-xs font-medium text-gray-700"
-                      >
-                        Only if Gift
-                      </label>
-                    </div> */}
-
-                    <div className="md:col-span-1 text-right">
-                      <button
-                        onClick={() =>
-                          setBomDraft((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        className="rounded border border-red-200 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50"
-                        title="Remove component"
-                      >
-                        Remove
-                      </button>
-                    </div>
-
-                    {/* Version source: fixed attribute vs. customer's edition toggle */}
-                    {(() => {
-                      const productAttrs = rows.filter(
-                        (r) => r.productId === comp.productId
-                      );
-                      const canMap = productAttrs.length > 1;
-                      const isMapped = comp.variantSource === "edition";
-                      const mapFor = (val: "ar" | "en") =>
-                        (comp.optionMap || []).find((m) => m.value === val);
-                      const setMap = (val: "ar" | "en", key: string) => {
-                        const [, vName, aName] = key.split("::");
-                        setBomDraft((prev) =>
-                          prev.map((item, i) => {
-                            if (i !== idx) return item;
-                            const others = (item.optionMap || []).filter(
-                              (m) => m.value !== val
-                            );
-                            return {
-                              ...item,
-                              optionMap: aName
-                                ? [...others, { value: val, variantName: vName, attributeName: aName }]
-                                : others,
-                            };
-                          })
-                        );
-                      };
-
-                      return (
-                        <div className="md:col-span-12 flex flex-wrap items-end gap-3 rounded-md border border-dashed border-gray-300 bg-white px-3 py-2">
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-600">
-                              Version deducted
-                            </label>
-                            <select
-                              value={isMapped ? "edition" : "fixed"}
-                              disabled={!canMap && !isMapped}
-                              onChange={(e) => {
-                                const nextSource = e.target.value as "fixed" | "edition";
-                                setBomDraft((prev) =>
-                                  prev.map((item, i) => {
-                                    if (i !== idx) return item;
-                                    if (nextSource === "fixed") {
-                                      return { ...item, variantSource: "fixed" };
-                                    }
-                                    // Auto-guess AR/EN attributes by name
-                                    const guess = (re: RegExp) =>
-                                      productAttrs.find((r) => re.test(r.attributeName));
-                                    const ar = guess(/arab|عرب|\bar\b/i);
-                                    const en = guess(/eng|\ben\b/i);
-                                    const auto = [
-                                      ar && { value: "ar", variantName: ar.variantName, attributeName: ar.attributeName },
-                                      en && { value: "en", variantName: en.variantName, attributeName: en.attributeName },
-                                    ].filter(Boolean) as { value: string; variantName?: string; attributeName: string }[];
-                                    return {
-                                      ...item,
-                                      variantSource: "edition",
-                                      edition: "all",
-                                      optionMap:
-                                        (item.optionMap || []).length > 0 ? item.optionMap : auto,
-                                    };
-                                  })
-                                );
-                              }}
-                              className="mt-1 rounded border border-gray-300 bg-white px-2 py-1.5 text-xs disabled:bg-gray-100"
-                              title={
-                                !canMap
-                                  ? "This item has only one version. Use 'Merge into Versions' to combine AR/EN items first."
-                                  : ""
-                              }
-                            >
-                              <option value="fixed">Always the selected version above</option>
-                              <option value="edition">Follow customer&apos;s Edition toggle (AR/EN)</option>
-                            </select>
-                          </div>
-
-                          {isMapped &&
-                            ([
-                              { val: "ar" as const, label: "If Arabic Edition (ar) →" },
-                              { val: "en" as const, label: "If English Edition (en) →" },
-                            ]).map(({ val, label }) => {
-                              const m = mapFor(val);
-                              const current = m
-                                ? `${comp.productId}::${m.variantName || ""}::${m.attributeName}`
-                                : "";
-                              return (
-                                <div key={val}>
-                                  <label className="block text-[11px] font-semibold text-gray-600">
-                                    {label}
-                                  </label>
-                                  <select
-                                    value={current}
-                                    onChange={(e) => setMap(val, e.target.value)}
-                                    className={`mt-1 rounded border px-2 py-1.5 text-xs ${m ? "border-gray-300 bg-white" : "border-amber-400 bg-amber-50"
-                                      }`}
-                                  >
-                                    <option value="">Not mapped (uses version above)</option>
-                                    {productAttrs.map((r) => (
-                                      <option
-                                        key={rowKey(r)}
-                                        value={`${r.productId}::${r.variantName}::${r.attributeName}`}
-                                      >
-                                        {r.attributeName} — Stock: {r.stock}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-                              );
-                            })}
-
-                          {!canMap && !isMapped && (
-                            <span className="text-[11px] text-gray-400">
-                              Single-version item. To follow the AR/EN toggle, merge the AR &amp; EN items into one item with versions.
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })()}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
         {/* TAB: ORDER RULES */}
         <MergeItemsModal
           isOpen={mergeOpen}
@@ -1395,11 +847,10 @@ export default function InventoryPage() {
           onMerged={() => {
             fetchInventory();
             fetchAlerts();
-            fetchPackages();
           }}
         />
         {activeTab === "order_rules" && (
-          <OrderFulfillmentRulesTab skus={rows} packages={packages} />
+          <OrderFulfillmentRulesTab skus={rows} />
         )}
 
         {/* TAB 4: MOVEMENT HISTORY */}
@@ -1566,19 +1017,12 @@ export default function InventoryPage() {
               />
             </div>
 
-            <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
-              <input
-                type="checkbox"
-                checked={settings.autoRestockOnReturn}
-                onChange={(e) =>
-                  setSettings((prev) => ({
-                    ...prev,
-                    autoRestockOnReturn: e.target.checked,
-                  }))
-                }
-              />
-              Automatically restock items when Bosta marks shipment Returned / Cancelled (excludes Lost/Damaged)
-            </label>
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs text-gray-600">
+              <strong>Restocking returned or cancelled orders:</strong> Restocking is
+              handled per-order from the <strong>Orders</strong> page (click{" "}
+              <strong>Items / Packaging → Restock Items</strong>) so you can choose to
+              restock specific items or the entire order.
+            </div>
 
             <button
               type="submit"

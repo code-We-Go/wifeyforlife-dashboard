@@ -2,6 +2,7 @@ import ordersModel from "@/app/models/ordersModel";
 import subscriptionsModel from "@/app/models/subscriptionsModel";
 import subscriptionPaymentModel from "@/app/models/subscriptionPaymentModel";
 import packageModel from "@/app/models/packageModel";
+import productsModel from "@/app/models/productsModel";
 import { ConnectDB } from "@/config/db";
 import { DiscountModel } from "@/models/Discount";
 import { NextResponse } from "next/server";
@@ -13,7 +14,7 @@ const loadDB = async () => {
 
 loadDB();
 
-function formatSubsAsOrder(subs: any[]) {
+function formatSubsAsOrder(subs: any[], productTitleMap?: Map<string, string>) {
   // Sort subs by createdAt ascending so the earliest one (which holds discounts/points) is processed first
   const sortedSubs = [...subs].sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
 
@@ -26,11 +27,74 @@ function formatSubsAsOrder(subs: any[]) {
   }
   
   const cart: any[] = [];
+  const pkgComponentsMap = new Map<
+    string,
+    {
+      packageName?: string;
+      productId: string;
+      productTitle: string;
+      variantName?: string;
+      attributeName?: string;
+      quantity: number;
+    }
+  >();
 
   sortedSubs.forEach((sub) => {
     if (sub.packageID) {
       const pkg = sub.packageID;
       const prodId = pkg._id?.toString() || pkg.toString();
+
+      // Collect matching package inventoryComponents (linked products)
+      if (Array.isArray(pkg.inventoryComponents) && pkg.inventoryComponents.length > 0) {
+        const effectiveProcess = sub.process || "new";
+        const effectiveEdition = sub.edition === "ar" ? "ar" : "en";
+        const effectiveGift = Boolean(sub.isGift || sub.giftCardName);
+        const effectiveOutlet = Boolean(sub.isOutlet);
+
+        for (const comp of pkg.inventoryComponents) {
+          const allowedProcesses =
+            Array.isArray(comp.onlyOnProcess) && comp.onlyOnProcess.length > 0
+              ? comp.onlyOnProcess
+              : ["new"];
+          if (!allowedProcesses.includes(effectiveProcess)) continue;
+          if (comp.edition && comp.edition !== "all" && comp.edition !== effectiveEdition) continue;
+          if (comp.onlyWhenGift && !effectiveGift) continue;
+          if (comp.outletMode === "outlet_only" && !effectiveOutlet) continue;
+          if (comp.outletMode === "standard_only" && effectiveOutlet) continue;
+
+          const cid = comp.productId?._id?.toString() || comp.productId?.toString();
+          if (!cid) continue;
+
+          let targetVariantName: string = comp.variantName || "";
+          let targetAttributeName: string = comp.attributeName || "";
+          if (comp.variantSource === "edition" && Array.isArray(comp.optionMap)) {
+            const mapped = comp.optionMap.find((m: any) => m?.value === effectiveEdition);
+            if (mapped?.attributeName) {
+              targetVariantName = mapped.variantName ?? targetVariantName;
+              targetAttributeName = mapped.attributeName;
+            }
+          }
+
+          const qty = Math.max(1, Number(comp.quantity) || 1);
+          const key = `${cid}::${targetVariantName}::${targetAttributeName}`;
+          const existingComp = pkgComponentsMap.get(key);
+          if (existingComp) {
+            existingComp.quantity += qty;
+          } else {
+            pkgComponentsMap.set(key, {
+              packageName: pkg.name || "Package",
+              productId: cid,
+              productTitle:
+                comp.productId?.title ||
+                productTitleMap?.get(cid) ||
+                "Linked Product",
+              variantName: targetVariantName,
+              attributeName: targetAttributeName,
+              quantity: qty,
+            });
+          }
+        }
+      }
       const attrName = sub.isGift
         ? `Gift to: ${sub.giftRecipientEmail || "Gift Recipient Email not provided"}`
         : `For: ${sub.email || "Self"}`;
@@ -146,6 +210,18 @@ function formatSubsAsOrder(subs: any[]) {
     giftCardName: sortedSubs.find(s => s.giftCardName)?.giftCardName || "",
     specialMessage: sortedSubs.find(s => s.specialMessage)?.specialMessage || "",
     isSubscriptionOrder: true,
+    inventoryDeducted: Boolean(master.inventoryDeducted),
+    inventoryRestocked: Boolean(master.inventoryRestocked),
+    fulfillmentItemsManuallySet: Boolean(master.fulfillmentItemsManuallySet),
+    fulfillmentItems: Array.isArray(master.fulfillmentItems) ? master.fulfillmentItems : [],
+    packageInventoryComponents:
+      master.fulfillmentItemsManuallySet ||
+      (Array.isArray(master.fulfillmentItems) &&
+        master.fulfillmentItems.some((fi: any) =>
+          String(fi?.slotId || "").startsWith("pkg_")
+        ))
+        ? []
+        : Array.from(pkgComponentsMap.values()),
     edition: master.edition || sortedSubs.find(s => s.edition)?.edition,
     editionName: master.editionName || sortedSubs.find(s => s.editionName)?.editionName,
     createdAt: master.createdAt,
@@ -350,7 +426,35 @@ export async function GET(req: Request) {
         }
       });
 
-      const subOrders = Object.values(groupedSubs).map((group) => formatSubsAsOrder(group));
+      // Preload product titles for package inventoryComponents in a single query
+    const componentProductIds = new Set<string>();
+    for (const group of Object.values(groupedSubs)) {
+      for (const sub of group) {
+        const comps = sub?.packageID?.inventoryComponents;
+        if (Array.isArray(comps)) {
+          for (const c of comps) {
+            const cid = c?.productId?._id?.toString() || c?.productId?.toString();
+            if (cid && mongoose.Types.ObjectId.isValid(cid)) {
+              componentProductIds.add(cid);
+            }
+          }
+        }
+      }
+    }
+    const productTitleMap = new Map<string, string>();
+    if (componentProductIds.size > 0) {
+      const compProds = await productsModel
+        .find({ _id: { $in: Array.from(componentProductIds) } })
+        .select("_id title")
+        .lean();
+      for (const prod of compProds as any[]) {
+        productTitleMap.set(prod._id.toString(), prod.title || "Linked Product");
+      }
+    }
+
+    const subOrders = Object.values(groupedSubs).map((group) =>
+      formatSubsAsOrder(group, productTitleMap)
+    );
 
       const mappedOrders = orders.map((order: any) => {
         const obj = order.toObject ? order.toObject() : order;
@@ -550,7 +654,35 @@ export async function GET(req: Request) {
       }
     });
 
-    const subOrders = Object.values(groupedSubs).map((group) => formatSubsAsOrder(group));
+    // Preload product titles for package inventoryComponents in a single query
+    const componentProductIds = new Set<string>();
+    for (const group of Object.values(groupedSubs)) {
+      for (const sub of group) {
+        const comps = sub?.packageID?.inventoryComponents;
+        if (Array.isArray(comps)) {
+          for (const c of comps) {
+            const cid = c?.productId?._id?.toString() || c?.productId?.toString();
+            if (cid && mongoose.Types.ObjectId.isValid(cid)) {
+              componentProductIds.add(cid);
+            }
+          }
+        }
+      }
+    }
+    const productTitleMap = new Map<string, string>();
+    if (componentProductIds.size > 0) {
+      const compProds = await productsModel
+        .find({ _id: { $in: Array.from(componentProductIds) } })
+        .select("_id title")
+        .lean();
+      for (const prod of compProds as any[]) {
+        productTitleMap.set(prod._id.toString(), prod.title || "Linked Product");
+      }
+    }
+
+    const subOrders = Object.values(groupedSubs).map((group) =>
+      formatSubsAsOrder(group, productTitleMap)
+    );
 
     const allCombined = [...mappedStandardOrders, ...subOrders];
     allCombined.sort((a, b) => {

@@ -3,6 +3,8 @@ import mongoose from "mongoose";
 import { ConnectDB } from "@/config/db";
 import ordersModel from "@/app/models/ordersModel";
 import subscriptionsModel from "@/app/models/subscriptionsModel";
+import subscriptionPaymentModel from "@/app/models/subscriptionPaymentModel";
+import packageModel from "@/app/models/packageModel";
 import productsModel from "@/app/models/productsModel";
 import settingsModel from "@/app/models/settingsModel";
 import inventoryMovementModel from "@/app/models/inventoryMovementModel";
@@ -198,6 +200,132 @@ async function evaluateAutoRulesForDoc(
   return resolved;
 }
 
+async function resolvePackageComponentsForSub(doc: any) {
+  const pkgId = doc?.packageID?._id?.toString() || doc?.packageID?.toString();
+  if (!pkgId || !mongoose.Types.ObjectId.isValid(pkgId)) return [];
+
+  const pkg: any = await packageModel
+    .findById(pkgId)
+    .select("name inventoryComponents")
+    .lean();
+  const comps = Array.isArray(pkg?.inventoryComponents)
+    ? pkg.inventoryComponents
+    : [];
+  if (!comps.length) return [];
+
+  const effectiveProcess = doc.process || "new";
+  const effectiveEdition = doc.edition === "ar" ? "ar" : "en";
+  const effectiveGift = Boolean(doc.isGift || doc.giftCardName);
+  const effectiveOutlet = Boolean(doc.isOutlet);
+
+  const matching = comps.filter((comp: any) => {
+    const allowedProcesses =
+      Array.isArray(comp.onlyOnProcess) && comp.onlyOnProcess.length > 0
+        ? comp.onlyOnProcess
+        : ["new"];
+    if (!allowedProcesses.includes(effectiveProcess)) return false;
+    if (comp.edition && comp.edition !== "all" && comp.edition !== effectiveEdition)
+      return false;
+    if (comp.onlyWhenGift && !effectiveGift) return false;
+    if (comp.outletMode === "outlet_only" && !effectiveOutlet) return false;
+    if (comp.outletMode === "standard_only" && effectiveOutlet) return false;
+    return true;
+  });
+  if (!matching.length) return [];
+
+  const prodIds = Array.from(
+    new Set(
+      matching
+        .map((c: any) => c?.productId?.toString())
+        .filter((id: string) => id && mongoose.Types.ObjectId.isValid(id))
+    )
+  );
+  const dbProds = prodIds.length
+    ? await productsModel.find({ _id: { $in: prodIds } }).select("_id title").lean()
+    : [];
+  const titleMap = new Map<string, string>(
+    (dbProds as any[]).map((p) => [p._id.toString(), p.title || "Linked Product"])
+  );
+
+  return matching
+    .map((comp: any) => {
+      const cid = comp?.productId?.toString();
+      if (!cid) return null;
+      let targetVariantName: string = comp.variantName || "";
+      let targetAttributeName: string = comp.attributeName || "";
+      if (comp.variantSource === "edition" && Array.isArray(comp.optionMap)) {
+        const mapped = comp.optionMap.find((m: any) => m?.value === effectiveEdition);
+        if (mapped?.attributeName) {
+          targetVariantName = mapped.variantName ?? targetVariantName;
+          targetAttributeName = mapped.attributeName;
+        }
+      }
+      return {
+        slotId: `pkg_${pkgId}_${cid}`,
+        slotName: pkg.name || "Package",
+        productId: cid,
+        productTitle: titleMap.get(cid) || "Linked Product",
+        variantName: targetVariantName,
+        attributeName: targetAttributeName,
+        quantity: Math.max(1, Number(comp.quantity) || 1),
+      };
+    })
+    .filter(Boolean);
+}
+
+async function getRestockableItemsForSource(
+  sourceType: "order" | "subscription",
+  sourceId: string
+) {
+  const movements = await inventoryMovementModel
+    .find({
+      sourceType,
+      sourceId: String(sourceId),
+    })
+    .lean();
+
+  const netBySku = new Map<
+    string,
+    {
+      productId: string;
+      productTitle: string;
+      variantName: string;
+      attributeName: string;
+      netDelta: number;
+    }
+  >();
+
+  for (const mov of movements as any[]) {
+    const pid = mov.productId?.toString();
+    if (!pid || !mov.attributeName) continue;
+    const vName = mov.variantName || "";
+    const key = `${pid}::${vName}::${mov.attributeName}`;
+    const d = Number(mov.delta) || 0;
+    const existing = netBySku.get(key);
+    if (existing) {
+      existing.netDelta += d;
+    } else {
+      netBySku.set(key, {
+        productId: pid,
+        productTitle: mov.productTitle || "Item",
+        variantName: vName,
+        attributeName: mov.attributeName,
+        netDelta: d,
+      });
+    }
+  }
+
+  return Array.from(netBySku.values())
+    .filter((entry) => entry.netDelta < 0)
+    .map((entry) => ({
+      productId: entry.productId,
+      productTitle: entry.productTitle,
+      variantName: entry.variantName,
+      attributeName: entry.attributeName,
+      restockableQty: Math.abs(entry.netDelta),
+    }));
+}
+
 // GET /api/inventory/order-fulfillment?sourceType=order|subscription&sourceId=...
 export async function GET(req: NextRequest) {
   const admin = getAuthenticatedAdmin(req);
@@ -224,12 +352,54 @@ export async function GET(req: NextRequest) {
     }
 
     const model: any = sourceType === "order" ? ordersModel : subscriptionsModel;
-    const doc: any = await model.findById(sourceId).lean();
+    let doc: any = await model.findById(sourceId).lean();
+    if (!doc && sourceType === "subscription") {
+      doc = await subscriptionPaymentModel.findById(sourceId).lean();
+    }
     if (!doc) {
       return NextResponse.json({ error: "Record not found" }, { status: 404 });
     }
 
-    const autoPreview = await evaluateAutoRulesForDoc(sourceType, doc);
+    const [autoRulesPreview, packageComponents, restockableItems] = await Promise.all([
+      evaluateAutoRulesForDoc(sourceType, doc),
+      sourceType === "subscription"
+        ? resolvePackageComponentsForSub(doc)
+        : Promise.resolve([]),
+      doc.inventoryDeducted && !doc.inventoryRestocked
+        ? getRestockableItemsForSource(sourceType, String(sourceId))
+        : Promise.resolve([]),
+    ]);
+
+    const autoPreview = [...packageComponents, ...autoRulesPreview];
+
+    const savedItems = Array.isArray(doc.fulfillmentItems)
+      ? doc.fulfillmentItems.map((fi: any) => ({
+          slotId: fi.slotId,
+          slotName: fi.slotName,
+          productId: fi.productId?.toString(),
+          productTitle: fi.productTitle || "",
+          variantName: fi.variantName || "",
+          attributeName: fi.attributeName || "",
+          quantity: Math.max(1, Number(fi.quantity) || 1),
+        }))
+      : [];
+
+    // Build effective editable list:
+    // - If manually set, always trust savedItems verbatim.
+    // - Otherwise, if savedItems is empty, pre-fill with autoPreview (package items + defaults).
+    // - If savedItems exists (e.g. legacy order before package items were merged in) and doesn't
+    //   already include pkg_ slots, prepend packageComponents so admin can edit them directly.
+    let effectiveItems = savedItems;
+    if (!doc.fulfillmentItemsManuallySet) {
+      if (savedItems.length === 0) {
+        effectiveItems = autoPreview;
+      } else if (
+        packageComponents.length > 0 &&
+        !savedItems.some((i: any) => String(i.slotId || "").startsWith("pkg_"))
+      ) {
+        effectiveItems = [...packageComponents, ...savedItems];
+      }
+    }
 
     return NextResponse.json({
       sourceType,
@@ -238,17 +408,8 @@ export async function GET(req: NextRequest) {
       inventoryRestocked: Boolean(doc.inventoryRestocked),
       fulfillmentItemsManuallySet: Boolean(doc.fulfillmentItemsManuallySet),
       process: sourceType === "subscription" ? doc.process || "new" : undefined,
-      fulfillmentItems: Array.isArray(doc.fulfillmentItems)
-        ? doc.fulfillmentItems.map((fi: any) => ({
-            slotId: fi.slotId,
-            slotName: fi.slotName,
-            productId: fi.productId?.toString(),
-            productTitle: fi.productTitle || "",
-            variantName: fi.variantName || "",
-            attributeName: fi.attributeName || "",
-            quantity: Math.max(1, Number(fi.quantity) || 1),
-          }))
-        : [],
+      fulfillmentItems: effectiveItems,
+      restockableItems,
       autoPreview,
     });
   } catch (error) {
@@ -284,15 +445,25 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const model: any = sourceType === "order" ? ordersModel : subscriptionsModel;
-    const doc: any = await model.findById(sourceId).lean();
+    let targetModel: any = sourceType === "order" ? ordersModel : subscriptionsModel;
+    let doc: any = await targetModel.findById(sourceId).lean();
+    if (!doc && sourceType === "subscription") {
+      doc = await subscriptionPaymentModel.findById(sourceId).lean();
+      if (doc) targetModel = subscriptionPaymentModel;
+    }
     if (!doc) {
       return NextResponse.json({ error: "Record not found" }, { status: 404 });
     }
 
     let rawNewItems: any[] = [];
     if (resetToAuto) {
-      rawNewItems = await evaluateAutoRulesForDoc(sourceType, doc);
+      const [rulesItems, pkgItems] = await Promise.all([
+        evaluateAutoRulesForDoc(sourceType, doc),
+        sourceType === "subscription"
+          ? resolvePackageComponentsForSub(doc)
+          : Promise.resolve([]),
+      ]);
+      rawNewItems = [...pkgItems, ...rulesItems];
     } else if (Array.isArray(fulfillmentItems)) {
       rawNewItems = fulfillmentItems;
     } else {
@@ -349,9 +520,21 @@ export async function PATCH(req: NextRequest) {
       });
     }
 
-    const oldItems: any[] = Array.isArray(doc.fulfillmentItems)
+    let oldItems: any[] = Array.isArray(doc.fulfillmentItems)
       ? doc.fulfillmentItems
       : [];
+    // For legacy confirmed subscriptions where package components were deducted separately
+    // and not yet stored inside doc.fulfillmentItems, include them in the diff baseline
+    // so only the admin's actual delta is deducted/restocked.
+    if (
+      sourceType === "subscription" &&
+      doc.inventoryDeducted &&
+      !doc.fulfillmentItemsManuallySet &&
+      !oldItems.some((i: any) => String(i.slotId || "").startsWith("pkg_"))
+    ) {
+      const legacyPkgItems = await resolvePackageComponentsForSub(doc);
+      oldItems = [...legacyPkgItems, ...oldItems];
+    }
 
     // If inventory was already deducted (and not restocked), apply exact stock deltas!
     let adjustedSkus = 0;
@@ -514,7 +697,7 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    await model.updateOne(
+    await targetModel.updateOne(
       { _id: sourceId },
       {
         $set: {
@@ -543,6 +726,227 @@ export async function PATCH(req: NextRequest) {
     console.error("[PATCH /api/inventory/order-fulfillment] Error:", error);
     return NextResponse.json(
       { error: "Failed to update order fulfillment items" },
+      { status: 500 }
+    );
+  }
+}
+
+// POST /api/inventory/order-fulfillment — Restock some or all deducted items for an order/subscription
+export async function POST(req: NextRequest) {
+  const admin = getAuthenticatedAdmin(req);
+  if (!admin) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  await ConnectDB();
+
+  try {
+    const body = await req.json();
+    const { sourceType, sourceId, mode, items, reason, note } = body;
+
+    if (
+      (sourceType !== "order" && sourceType !== "subscription") ||
+      !sourceId ||
+      !mongoose.Types.ObjectId.isValid(String(sourceId))
+    ) {
+      return NextResponse.json(
+        { error: "Valid sourceType and sourceId are required" },
+        { status: 400 }
+      );
+    }
+
+    let targetModel: any = sourceType === "order" ? ordersModel : subscriptionsModel;
+    let doc: any = await targetModel.findById(sourceId).lean();
+    if (!doc && sourceType === "subscription") {
+      doc = await subscriptionPaymentModel.findById(sourceId).lean();
+      if (doc) targetModel = subscriptionPaymentModel;
+    }
+    if (!doc) {
+      return NextResponse.json({ error: "Record not found" }, { status: 404 });
+    }
+
+    if (!doc.inventoryDeducted) {
+      return NextResponse.json(
+        { error: "Inventory was not deducted for this order yet." },
+        { status: 400 }
+      );
+    }
+    if (doc.inventoryRestocked) {
+      return NextResponse.json(
+        { error: "This order has already been fully restocked." },
+        { status: 400 }
+      );
+    }
+
+    const restockable = await getRestockableItemsForSource(sourceType, String(sourceId));
+    if (restockable.length === 0) {
+      await targetModel.updateOne(
+        { _id: sourceId },
+        { $set: { inventoryRestocked: true } }
+      );
+      return NextResponse.json({
+        success: true,
+        restockedSkus: 0,
+        totalUnitsRestocked: 0,
+        inventoryRestocked: true,
+        restockableItems: [],
+      });
+    }
+
+    const restockableMap = new Map(
+      restockable.map((r) => [`${r.productId}::${r.variantName}::${r.attributeName}`, r])
+    );
+
+    const toRestore: {
+      productId: string;
+      productTitle: string;
+      variantName: string;
+      attributeName: string;
+      qty: number;
+    }[] = [];
+
+    if (mode === "all") {
+      for (const r of restockable) {
+        toRestore.push({
+          productId: r.productId,
+          productTitle: r.productTitle,
+          variantName: r.variantName,
+          attributeName: r.attributeName,
+          qty: r.restockableQty,
+        });
+      }
+    } else if (Array.isArray(items) && items.length > 0) {
+      for (const reqItem of items) {
+        const pid = String(reqItem?.productId || "");
+        const vName = String(reqItem?.variantName || "");
+        const aName = String(reqItem?.attributeName || "");
+        const key = `${pid}::${vName}::${aName}`;
+        const avail = restockableMap.get(key);
+        if (!avail) continue;
+        const requestedQty = Math.floor(Number(reqItem?.quantity) || 0);
+        const clamped = Math.min(avail.restockableQty, Math.max(0, requestedQty));
+        if (clamped <= 0) continue;
+        toRestore.push({
+          productId: avail.productId,
+          productTitle: avail.productTitle,
+          variantName: avail.variantName,
+          attributeName: avail.attributeName,
+          qty: clamped,
+        });
+      }
+    } else {
+      return NextResponse.json(
+        { error: "Specify mode='all' or provide items to restock" },
+        { status: 400 }
+      );
+    }
+
+    if (toRestore.length === 0) {
+      return NextResponse.json(
+        { error: "No valid items selected to restock" },
+        { status: 400 }
+      );
+    }
+
+    const movType =
+      reason === "cancellation_restock" ? "cancellation_restock" : "return_restock";
+    const performedBy = (admin as any)?.email || (admin as any)?.username || "admin";
+    const restockNote =
+      typeof note === "string" && note.trim()
+        ? note.trim()
+        : mode === "all"
+        ? `Admin restocked entire ${sourceType}`
+        : `Admin partially restocked ${sourceType}`;
+
+    let restockedSkus = 0;
+    let totalUnitsRestocked = 0;
+
+    for (const item of toRestore) {
+      const prod: any = await productsModel.findById(item.productId).lean();
+      if (!prod) continue;
+
+      const variant = prod.variations?.find(
+        (v: any) => (v.name || "") === item.variantName
+      );
+      const attribute = variant?.attributes?.find(
+        (a: any) => a.name === item.attributeName
+      );
+      if (!variant || !attribute) continue;
+
+      const previousStock = Number(attribute.stock) || 0;
+      const newStock = previousStock + item.qty;
+      const threshold =
+        typeof attribute.lowStockThreshold === "number"
+          ? attribute.lowStockThreshold
+          : null;
+
+      const setFields: Record<string, any> = {};
+      if (newStock > 0) {
+        setFields["variations.$[v].attributes.$[a].outOfStockAlertSent"] = false;
+      }
+      if (threshold !== null && newStock > threshold) {
+        setFields["variations.$[v].attributes.$[a].lowStockAlertSent"] = false;
+      }
+
+      const updateDoc: Record<string, any> = {
+        $inc: { "variations.$[v].attributes.$[a].stock": item.qty },
+      };
+      if (Object.keys(setFields).length > 0) {
+        updateDoc.$set = setFields;
+      }
+
+      await productsModel.findOneAndUpdate(
+        { _id: item.productId },
+        updateDoc,
+        {
+          arrayFilters: [
+            { "v.name": variant.name },
+            { "a.name": attribute.name },
+          ],
+        }
+      );
+
+      await inventoryMovementModel.create({
+        productId: new mongoose.Types.ObjectId(item.productId),
+        productTitle: prod.title || item.productTitle,
+        variantName: item.variantName,
+        attributeName: item.attributeName,
+        type: movType,
+        delta: item.qty,
+        previousStock,
+        newStock,
+        soldWhileOutOfStock: false,
+        sourceType,
+        sourceId: String(sourceId),
+        performedBy,
+        note: restockNote,
+      });
+
+      restockedSkus++;
+      totalUnitsRestocked += item.qty;
+    }
+
+    // Recompute remaining restockable items; if none left, mark order as fully restocked
+    const remaining = await getRestockableItemsForSource(sourceType, String(sourceId));
+    const fullyRestocked = remaining.length === 0;
+    if (fullyRestocked) {
+      await targetModel.updateOne(
+        { _id: sourceId },
+        { $set: { inventoryRestocked: true } }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      restockedSkus,
+      totalUnitsRestocked,
+      inventoryRestocked: fullyRestocked,
+      restockableItems: remaining,
+    });
+  } catch (error) {
+    console.error("[POST /api/inventory/order-fulfillment] Error:", error);
+    return NextResponse.json(
+      { error: "Failed to restock order items" },
       { status: 500 }
     );
   }

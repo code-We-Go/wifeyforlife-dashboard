@@ -25,7 +25,7 @@ const OrderComponent = ({
 
   const selectedEdition = order.edition || order.cart?.find((i: any) => i.edition)?.edition;
   const selectedEditionName = order.editionName || order.cart?.find((i: any) => i.editionName)?.editionName;
-  const isGehaz = order.cart?.some((i: any) => 
+  const isGehaz = order.cart?.some((i: any) =>
     i.productName?.toLowerCase().includes("gehaz") ||
     i.productName?.toLowerCase().includes("full wifey") ||
     i.productName?.toLowerCase().includes("mini experience") ||
@@ -34,8 +34,8 @@ const OrderComponent = ({
   );
   const editionDisplay = selectedEditionName || (
     selectedEdition === "ar" ? "النسخة العربية (Arabic Edition)" :
-    selectedEdition === "en" ? "English Edition" :
-    (isGehaz ? "English Edition" : null)
+      selectedEdition === "en" ? "English Edition" :
+        (isGehaz ? "English Edition" : null)
   );
 
   const updateOrder = async (field: keyof IOrder, value: string) => {
@@ -181,10 +181,39 @@ const OrderComponent = ({
               📖 {editionDisplay}
             </span>
           )}
+          {order.inventoryRestocked && (
+            <span
+              onClick={() => setIsFulfillmentModalOpen(true)}
+              className="cursor-pointer rounded-full bg-emerald-500 px-2.5 py-0.5 text-[11px] font-bold text-white shadow-sm hover:bg-emerald-600"
+              title="All deducted items for this order have been restocked"
+            >
+              Restocked
+            </span>
+          )}
         </div>
 
         {/* Clickable Actions */}
         <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setIsFulfillmentModalOpen(true)}
+            className="rounded-lg bg-white/15 px-3 py-1 text-xs font-bold text-creamey hover:bg-white/25 transition-colors border border-white/20"
+            title="Edit packaging / fulfillment items and quantities"
+          >
+            Items / Packaging
+            {(() => {
+              const fulfillmentQty = (order.fulfillmentItems || []).reduce(
+                (sum, i) => sum + (Number(i.quantity) || 1),
+                0
+              );
+              const pkgCompQty = (order.packageInventoryComponents || []).reduce(
+                (sum, i) => sum + (Number(i.quantity) || 1),
+                0
+              );
+              const totalQty = fulfillmentQty + pkgCompQty;
+              return totalQty > 0 ? ` (${totalQty})` : "";
+            })()}
+          </button>
           <button
             type="button"
             onClick={() => setDetailsModal(true)}
@@ -198,41 +227,41 @@ const OrderComponent = ({
               className="cursor-pointer text-lg"
             />
 
-          {/* Options Modal */}
-          {optionsModalIsOpen && (
-            <div
-              ref={modalRef}
-              className="absolute right-0 top-0 z-30 flex h-auto w-auto flex-col gap-2 bg-backgroundColor p-2 px-2 py-2 text-primary shadow-xl"
-            >
-              <p
-                onClick={() => {
-                  setDetailsModal(true);
-                  setOptionsModal(false);
-                }}
-                className="flex items-center justify-center border-b border-primary px-4 pt-3 hover:cursor-pointer"
+            {/* Options Modal */}
+            {optionsModalIsOpen && (
+              <div
+                ref={modalRef}
+                className="absolute right-0 top-0 z-30 flex h-auto w-auto flex-col gap-2 bg-backgroundColor p-2 px-2 py-2 text-primary shadow-xl"
               >
-                DETAILS
-              </p>
-              <p
-                onClick={() => {
-                  setIsFulfillmentModalOpen(true);
-                  setOptionsModal(false);
-                }}
-                className="flex items-center justify-center border-b border-primary px-4 pt-3 hover:cursor-pointer"
-              >
-                PACKAGING
-              </p>
-              <p
-                onClick={() => {
-                  setIsModalOpen(true);
-                  setOptionsModal(false);
-                }}
-                className="flex items-center justify-center border-b border-primary px-4 pt-3 hover:cursor-pointer"
-              >
-                DELETE
-              </p>
-            </div>
-          )}
+                <p
+                  onClick={() => {
+                    setDetailsModal(true);
+                    setOptionsModal(false);
+                  }}
+                  className="flex items-center justify-center border-b border-primary px-4 pt-3 hover:cursor-pointer"
+                >
+                  DETAILS
+                </p>
+                <p
+                  onClick={() => {
+                    setIsFulfillmentModalOpen(true);
+                    setOptionsModal(false);
+                  }}
+                  className="flex items-center justify-center border-b border-primary px-4 pt-3 hover:cursor-pointer"
+                >
+                  PACKAGING
+                </p>
+                <p
+                  onClick={() => {
+                    setIsModalOpen(true);
+                    setOptionsModal(false);
+                  }}
+                  className="flex items-center justify-center border-b border-primary px-4 pt-3 hover:cursor-pointer"
+                >
+                  DELETE
+                </p>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -304,10 +333,26 @@ const OrderComponent = ({
             className="w-4/5 rounded-2xl bg-white p-6 text-center shadow-lg md:w-1/3"
           >
             <h2 className="mb-4 text-lg font-bold">CONFIRM DELETION</h2>
-            <p className="mb-6">
-              Are you sure you want to delete your account? This action cannot
+            <p className="mb-4">
+              Are you sure you want to delete this order? This action cannot
               be undone.
             </p>
+            {order.inventoryDeducted && !order.inventoryRestocked && (
+              <div className="mb-5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-left text-xs text-amber-900">
+                <strong>Inventory Reminder:</strong> Stock was deducted for this order
+                and has not been restocked yet.{" "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsModalOpen(false);
+                    setIsFulfillmentModalOpen(true);
+                  }}
+                  className="font-bold underline hover:text-amber-700"
+                >
+                  Open Restock Items first
+                </button>
+              </div>
+            )}
             <div className="flex justify-around">
               <button
                 className="rounded-2xl border-[1px] border-primary px-4 py-2 text-primary  "
@@ -383,6 +428,54 @@ const OrderComponent = ({
                 {order.cart?.map((item, index) => (
                   <CartItemSmall key={index} item={item} wishListBool={false} />
                 ))}
+              </div>
+
+              {/* Fulfillment / Packaging Items */}
+              <div className="mt-3 rounded-xl border border-secondary/20 bg-white/70 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="text-sm">Packaging &amp; Fulfillment Items:</strong>
+                  <button
+                    type="button"
+                    onClick={() => setIsFulfillmentModalOpen(true)}
+                    className="rounded-lg bg-primary px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
+                  >
+                    Edit Items / Qty
+                  </button>
+                </div>
+                {((order.packageInventoryComponents && order.packageInventoryComponents.length > 0) ||
+                  (order.fulfillmentItems && order.fulfillmentItems.length > 0)) ? (
+                  <ul className="mt-2 space-y-1 text-xs">
+                    {(order.packageInventoryComponents || []).map((comp, idx) => (
+                      <li
+                        key={`pkg-${idx}`}
+                        className="flex items-center justify-between border-b border-secondary/10 pb-1 last:border-b-0"
+                      >
+                        <span className="text-black">
+                          <strong className="mr-1 text-primary">[Package]</strong>
+                          {comp.productTitle || "Linked Product"}
+                          {comp.attributeName
+                            ? ` (${comp.variantName ? `${comp.variantName} / ` : ""}${comp.attributeName})`
+                            : ""}
+                        </span>
+                        <span className="font-bold text-black">x{comp.quantity}</span>
+                      </li>
+                    ))}
+                    {(order.fulfillmentItems || []).map((fi, idx) => (
+                      <li key={`fi-${idx}`} className="flex items-center justify-between border-b border-secondary/10 pb-1 last:border-b-0">
+                        <span className="text-black">
+                          {fi.slotName ? <strong className="mr-1">[{fi.slotName}]</strong> : null}
+                          {fi.productTitle || "Item"}
+                          {fi.attributeName ? ` (${fi.variantName ? `${fi.variantName} / ` : ""}${fi.attributeName})` : ""}
+                        </span>
+                        <span className="font-bold text-black">x{fi.quantity}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1.5 text-xs text-gray-500">
+                    Using order defaults. Click &quot;Edit Items / Qty&quot; to customize items or quantities.
+                  </p>
+                )}
               </div>
 
               {order.giftCardName && (
@@ -561,9 +654,32 @@ const OrderComponent = ({
       <FulfillmentItemsModal
         isOpen={isFulfillmentModalOpen}
         onClose={() => setIsFulfillmentModalOpen(false)}
-        sourceType="order"
+        sourceType={order.isSubscriptionOrder ? "subscription" : "order"}
         sourceId={order._id}
         titleLabel={`Order ${order.orderID || order._id.slice(-6)}`}
+        onSaved={(updatedItems) => {
+          setOrders((prev) =>
+            prev.map((o) =>
+              o._id === order._id
+                ? {
+                  ...o,
+                  fulfillmentItems: updatedItems,
+                  fulfillmentItemsManuallySet: true,
+                  packageInventoryComponents: [],
+                }
+                : o
+            )
+          );
+        }}
+        onRestocked={(fullyRestocked) => {
+          if (fullyRestocked) {
+            setOrders((prev) =>
+              prev.map((o) =>
+                o._id === order._id ? { ...o, inventoryRestocked: true } : o
+              )
+            );
+          }
+        }}
       />
     </div>
   );

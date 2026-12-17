@@ -304,6 +304,9 @@ export type PackageInventoryComponent = {
   onlyWhenGift?: boolean;
   outletMode?: "all" | "outlet_only" | "standard_only";
   onlyOnProcess?: ("new" | "renew" | "upgrade")[];
+  /** "fixed" = always deduct variantName/attributeName; "edition" = pick from optionMap by the customer's AR/EN edition */
+  variantSource?: "fixed" | "edition";
+  optionMap?: { value: string; variantName?: string; attributeName: string }[];
 };
 export type media = {
   url: string;
@@ -484,6 +487,27 @@ export interface IOrder {
   instapayReciept?: string;
   edition?: "ar" | "en";
   editionName?: string;
+  isSubscriptionOrder?: boolean;
+  inventoryDeducted?: boolean;
+  inventoryRestocked?: boolean;
+  fulfillmentItemsManuallySet?: boolean;
+  fulfillmentItems?: {
+    slotId?: string;
+    slotName?: string;
+    productId: string;
+    productTitle?: string;
+    variantName?: string;
+    attributeName: string;
+    quantity: number;
+  }[];
+  packageInventoryComponents?: {
+    packageName?: string;
+    productId: string;
+    productTitle: string;
+    variantName?: string;
+    attributeName?: string;
+    quantity: number;
+  }[];
   createdAt?: Date;
   updatedAt?: Date;
 }

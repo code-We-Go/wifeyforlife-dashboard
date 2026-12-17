@@ -11,7 +11,38 @@ import Swal from "sweetalert2";
 import ProductStockEditor from "./ProductStockEditor";
 import DeleteProductModal from "./DeleteProductModal";
 
-type ModalTab = "basic" | "pricing" | "variants" | "details";
+type ModalTab = "basic" | "pricing" | "variants" | "packages" | "details";
+
+interface PackageLinkOption {
+  _id: string;
+  name: string;
+  tier?: string;
+  inventoryComponents?: {
+    productId: string;
+    variantName?: string;
+    attributeName?: string;
+    quantity?: number;
+    edition?: "all" | "ar" | "en";
+    onlyWhenGift?: boolean;
+    outletMode?: string;
+    onlyOnProcess?: string[];
+    variantSource?: "fixed" | "edition";
+    optionMap?: { value: string; variantName?: string; attributeName: string }[];
+  }[];
+}
+
+interface ProductPackageLink {
+  packageId: string;
+  variantName: string;
+  attributeName: string;
+  quantity: number;
+  edition: "all" | "ar" | "en";
+  variantSource: "fixed" | "edition";
+  optionMap: { value: string; variantName?: string; attributeName: string }[];
+  onlyWhenGift?: boolean;
+  outletMode?: string;
+  onlyOnProcess?: string[];
+}
 
 const ProductModal = ({
   isDetailsModalOpen,
@@ -33,6 +64,10 @@ const ProductModal = ({
   const [categories, setCategories] = useState<Category[]>([]);
   const [subCategories, setSubCategories] = useState<SubCategory[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>("");
+  const [allPackages, setAllPackages] = useState<PackageLinkOption[]>([]);
+  const [packageLinks, setPackageLinks] = useState<ProductPackageLink[]>([]);
+  const [packagesLoading, setPackagesLoading] = useState(false);
+  const [packagesLoaded, setPackagesLoaded] = useState(false);
 
   const isInShop = productState.showInShop !== false;
 
@@ -45,6 +80,52 @@ const ProductModal = ({
           ? product.productDetails
           : [],
       });
+
+      // Load packages & current links for this product
+      let cancelled = false;
+      setPackagesLoading(true);
+      setPackagesLoaded(false);
+      axios
+        .get("/api/inventory/package-bom")
+        .then((res) => {
+          if (cancelled) return;
+          const pkgs: PackageLinkOption[] = Array.isArray(res.data?.data)
+            ? res.data.data
+            : [];
+          setAllPackages(pkgs);
+          const initialLinks: ProductPackageLink[] = [];
+          for (const pkg of pkgs) {
+            const matches = (pkg.inventoryComponents || []).filter(
+              (c) => String(c.productId) === String(product._id),
+            );
+            for (const m of matches) {
+              initialLinks.push({
+                packageId: pkg._id,
+                variantName: m.variantName || "",
+                attributeName: m.attributeName || "",
+                quantity: Math.max(1, Number(m.quantity) || 1),
+                edition: (m.edition as "all" | "ar" | "en") || "all",
+                variantSource: m.variantSource === "edition" ? "edition" : "fixed",
+                optionMap: Array.isArray(m.optionMap) ? m.optionMap : [],
+                onlyWhenGift: m.onlyWhenGift,
+                outletMode: m.outletMode,
+                onlyOnProcess: m.onlyOnProcess,
+              });
+            }
+          }
+          setPackageLinks(initialLinks);
+          setPackagesLoaded(true);
+        })
+        .catch((err) => {
+          console.error("Failed to load packages for linking:", err);
+        })
+        .finally(() => {
+          if (!cancelled) setPackagesLoading(false);
+        });
+
+      return () => {
+        cancelled = true;
+      };
     }
   }, [isDetailsModalOpen, product]);
 
@@ -163,6 +244,13 @@ const ProductModal = ({
         payload,
       );
 
+      if (packagesLoaded) {
+        await axios.patch("/api/inventory/package-bom", {
+          productId: product._id,
+          links: packageLinks,
+        });
+      }
+
       setProducts((prevProducts) =>
         prevProducts.map((p) =>
           p._id === updatedProduct.data?.data?._id
@@ -253,6 +341,10 @@ const ProductModal = ({
     {
       key: "variants",
       label: "Stock & Images",
+    },
+    {
+      key: "packages",
+      label: `Linked Packages (${packageLinks.length})`,
     },
     ...(isInShop ? [{ key: "details" as ModalTab, label: "Details (EN / AR)" }] : []),
   ];
@@ -562,7 +654,294 @@ const ProductModal = ({
             />
           )}
 
-          {/* TAB 4: DETAILS (EN / AR) */}
+          {/* TAB 4: LINKED PACKAGES */}
+          {activeTab === "packages" && (
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-sm font-bold text-gray-900">
+                  Link Product to Packages
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Select which packages include this product. When a customer buys a
+                  linked package, this product&apos;s stock will be automatically deducted.
+                </p>
+              </div>
+
+              {packagesLoading ? (
+                <div className="rounded-xl border border-gray-200 bg-gray-50 p-6 text-center text-xs text-gray-500">
+                  Loading packages...
+                </div>
+              ) : allPackages.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-gray-300 p-6 text-center text-xs text-gray-500">
+                  No packages found.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {(() => {
+                    const skuOptions = (productState.variations || []).flatMap((v) =>
+                      (v.attributes || []).map((a) => ({
+                        variantName: v.name || "",
+                        attributeName: a.name || "",
+                        stock: a.stock ?? 0,
+                      })),
+                    );
+                    const defaultSku = skuOptions[0] || {
+                      variantName: "",
+                      attributeName: "",
+                      stock: 0,
+                    };
+                    const guessMap = () => {
+                      const find = (re: RegExp) =>
+                        skuOptions.find(
+                          (o) => re.test(o.attributeName) || re.test(o.variantName),
+                        );
+                      const ar = find(/arab|عرب|\bar\b/i);
+                      const en = find(/eng|انجليز|إنجليز|\ben\b/i);
+                      return [
+                        ar && { value: "ar", variantName: ar.variantName, attributeName: ar.attributeName },
+                        en && { value: "en", variantName: en.variantName, attributeName: en.attributeName },
+                      ].filter(Boolean) as { value: string; variantName?: string; attributeName: string }[];
+                    };
+                    const updateLink = (pkgId: string, patch: Partial<ProductPackageLink>) =>
+                      setPackageLinks((prev) =>
+                        prev.map((l) => (l.packageId === pkgId ? { ...l, ...patch } : l)),
+                      );
+
+                    return allPackages.map((pkg) => {
+                      const link = packageLinks.find((l) => l.packageId === pkg._id);
+                      const isLinked = Boolean(link);
+
+                      return (
+                        <div
+                          key={pkg._id}
+                          className={`rounded-xl border p-3.5 transition ${
+                            isLinked
+                              ? "border-primary/40 bg-primary/5"
+                              : "border-gray-200 bg-white"
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="flex cursor-pointer items-center gap-2.5">
+                              <input
+                                type="checkbox"
+                                checked={isLinked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    const autoMap = skuOptions.length > 1 ? guessMap() : [];
+                                    setPackageLinks((prev) => [
+                                      ...prev,
+                                      {
+                                        packageId: pkg._id,
+                                        variantName: defaultSku.variantName,
+                                        attributeName: defaultSku.attributeName,
+                                        quantity: 1,
+                                        edition: "all",
+                                        variantSource: autoMap.length > 0 ? "edition" : "fixed",
+                                        optionMap: autoMap,
+                                      },
+                                    ]);
+                                  } else {
+                                    setPackageLinks((prev) =>
+                                      prev.filter((l) => l.packageId !== pkg._id),
+                                    );
+                                  }
+                                }}
+                                className="h-4 w-4"
+                              />
+                              <span className="text-sm font-semibold text-gray-900">
+                                {pkg.name}
+                              </span>
+                              {pkg.tier && (
+                                <span className="rounded bg-gray-100 px-2 py-0.5 text-[11px] uppercase text-gray-600">
+                                  {pkg.tier}
+                                </span>
+                              )}
+                            </label>
+                          </div>
+
+                          {isLinked && link && (
+                            <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-primary/15 pt-3 sm:grid-cols-12">
+                              <div className="sm:col-span-12">
+                                <label className="mb-1 block text-[11px] font-semibold text-gray-600">
+                                  Version deducted
+                                </label>
+                                <select
+                                  value={link.variantSource}
+                                  disabled={skuOptions.length <= 1 && link.variantSource !== "edition"}
+                                  onChange={(e) => {
+                                    if (e.target.value === "edition") {
+                                      updateLink(pkg._id, {
+                                        variantSource: "edition",
+                                        edition: "all",
+                                        optionMap: link.optionMap.length > 0 ? link.optionMap : guessMap(),
+                                      });
+                                    } else {
+                                      updateLink(pkg._id, { variantSource: "fixed" });
+                                    }
+                                  }}
+                                  className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-gray-100 sm:w-auto"
+                                >
+                                  <option value="fixed">Always the selected version</option>
+                                  <option value="edition">Follow customer&apos;s edition (AR / EN)</option>
+                                </select>
+                              </div>
+
+                              {link.variantSource === "edition" ? (
+                                <>
+                                  {([
+                                    { val: "ar", label: "Arabic order (ar) →" },
+                                    { val: "en", label: "English order (en) →" },
+                                  ] as const).map(({ val, label }) => {
+                                    const m = link.optionMap.find((x) => x.value === val);
+                                    return (
+                                      <div key={val} className="sm:col-span-5">
+                                        <label className="mb-1 block text-[11px] font-semibold text-gray-600">
+                                          {label}
+                                        </label>
+                                        <select
+                                          value={m ? `${m.variantName || ""}::${m.attributeName}` : ""}
+                                          onChange={(e) => {
+                                            const [vName, aName] = e.target.value.split("::");
+                                            const others = link.optionMap.filter((x) => x.value !== val);
+                                            updateLink(pkg._id, {
+                                              optionMap: aName
+                                                ? [...others, { value: val, variantName: vName, attributeName: aName }]
+                                                : others,
+                                            });
+                                          }}
+                                          className={`w-full rounded-lg border px-2.5 py-1.5 text-xs ${m ? "border-gray-300 bg-white" : "border-amber-400 bg-amber-50"}`}
+                                        >
+                                          <option value="">Not mapped (uses fallback)</option>
+                                          {skuOptions.map((opt) => (
+                                            <option
+                                              key={`${opt.variantName}::${opt.attributeName}`}
+                                              value={`${opt.variantName}::${opt.attributeName}`}
+                                            >
+                                              {opt.variantName ? `${opt.variantName} / ${opt.attributeName}` : opt.attributeName}{" "}
+                                              (Stock: {opt.stock})
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </div>
+                                    );
+                                  })}
+                                  <div className="sm:col-span-2">
+                                    <label className="mb-1 block text-[11px] font-semibold text-gray-600">
+                                      Qty
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      value={link.quantity}
+                                      onChange={(e) =>
+                                        updateLink(pkg._id, {
+                                          quantity: Math.max(1, Math.floor(Number(e.target.value) || 1)),
+                                        })
+                                      }
+                                      className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs"
+                                    />
+                                  </div>
+                                </>
+                              ) : (
+                              <>
+                              <div className="sm:col-span-6">
+                                <label className="mb-1 block text-[11px] font-semibold text-gray-600">
+                                  Version / Option
+                                </label>
+                                <select
+                                  value={`${link.variantName}::${link.attributeName}`}
+                                  onChange={(e) => {
+                                    const [vName, aName] = e.target.value.split("::");
+                                    setPackageLinks((prev) =>
+                                      prev.map((l) =>
+                                        l.packageId === pkg._id
+                                          ? {
+                                              ...l,
+                                              variantName: vName,
+                                              attributeName: aName,
+                                            }
+                                          : l,
+                                      ),
+                                    );
+                                  }}
+                                  className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs"
+                                >
+                                  {skuOptions.map((opt) => (
+                                    <option
+                                      key={`${opt.variantName}::${opt.attributeName}`}
+                                      value={`${opt.variantName}::${opt.attributeName}`}
+                                    >
+                                      {opt.variantName
+                                        ? `${opt.variantName} / ${opt.attributeName}`
+                                        : opt.attributeName}{" "}
+                                      (Stock: {opt.stock})
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div className="sm:col-span-2">
+                                <label className="mb-1 block text-[11px] font-semibold text-gray-600">
+                                  Qty
+                                </label>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={link.quantity}
+                                  onChange={(e) => {
+                                    const q = Math.max(
+                                      1,
+                                      Math.floor(Number(e.target.value) || 1),
+                                    );
+                                    setPackageLinks((prev) =>
+                                      prev.map((l) =>
+                                        l.packageId === pkg._id
+                                          ? { ...l, quantity: q }
+                                          : l,
+                                      ),
+                                    );
+                                  }}
+                                  className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs"
+                                />
+                              </div>
+
+                              <div className="sm:col-span-4">
+                                <label className="mb-1 block text-[11px] font-semibold text-gray-600">
+                                  Edition
+                                </label>
+                                <select
+                                  value={link.edition}
+                                  onChange={(e) => {
+                                    const ed = e.target.value as "all" | "ar" | "en";
+                                    setPackageLinks((prev) =>
+                                      prev.map((l) =>
+                                        l.packageId === pkg._id
+                                          ? { ...l, edition: ed }
+                                          : l,
+                                      ),
+                                    );
+                                  }}
+                                  className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs"
+                                >
+                                  <option value="all">All Editions</option>
+                                  <option value="ar">Arabic Only (ar)</option>
+                                  <option value="en">English Only (en)</option>
+                                </select>
+                              </div>
+                              </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 5: DETAILS (EN / AR) */}
           {activeTab === "details" && isInShop && (
             <div className="space-y-4">
               <div className="rounded-xl border border-gray-200 bg-gray-50/50 p-4">

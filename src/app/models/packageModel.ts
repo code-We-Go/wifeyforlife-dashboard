@@ -159,7 +159,7 @@ const PackageSchema = new Schema(
       ],
       default: [],
     },
-        subSubscriptionSlots: {
+    subSubscriptionSlots: {
       type: [
         {
           role: { type: String, enum: ["groom", "bridesmaids"], required: true },
@@ -209,7 +209,7 @@ const PackageSchema = new Schema(
       },
     },
   },
-  
+
   {
     timestamps: true,
   }
