@@ -12,8 +12,10 @@ interface Props {
 
 const VendorModal = ({ type, vendor, closeModal, refreshData }: Props) => {
   const initialSubs: SubCategory[] = Array.isArray(vendor?.subCategoryID)
-    ? vendor.subCategoryID
-    : vendor?.subCategoryID
+    ? vendor.subCategoryID.filter(
+        (sc): sc is SubCategory => typeof sc === "object" && sc !== null && Boolean(sc._id)
+      )
+    : typeof vendor?.subCategoryID === "object" && vendor.subCategoryID !== null
       ? [vendor.subCategoryID as any]
       : [];
 
@@ -60,7 +62,7 @@ const VendorModal = ({ type, vendor, closeModal, refreshData }: Props) => {
     const fetchWeddingCategories = async () => {
       try {
         const res = await axios.get("/api/categories?type=wedding-planning");
-        setCategories(res.data.data);
+        setCategories(Array.isArray(res.data?.data) ? res.data.data : []);
       } catch (err) {
         console.error(err);
       }
@@ -73,7 +75,7 @@ const VendorModal = ({ type, vendor, closeModal, refreshData }: Props) => {
       const fetchSubCategories = async () => {
         try {
           const res = await axios.get(`/api/subcategories?categoryID=${selectedCategory}`);
-          setSubCategories(res.data.data);
+          setSubCategories(Array.isArray(res.data?.data) ? res.data.data : []);
         } catch (err) {
           console.error(err);
         }
@@ -86,15 +88,15 @@ const VendorModal = ({ type, vendor, closeModal, refreshData }: Props) => {
 
   const handleAddSubCategory = (subId: string) => {
     if (!subId) return;
-    if (selectedSubCategories.some(sc => sc._id === subId)) return;
-    const sub = subCategories.find(s => s._id === subId);
+    if (selectedSubCategories.some((sc) => sc && sc._id === subId)) return;
+    const sub = subCategories.find((s) => s && s._id === subId);
     if (sub) {
       setSelectedSubCategories([...selectedSubCategories, sub]);
     }
   };
 
   const handleRemoveSubCategory = (subId: string) => {
-    setSelectedSubCategories(selectedSubCategories.filter(sc => sc._id !== subId));
+    setSelectedSubCategories(selectedSubCategories.filter((sc) => sc && sc._id !== subId));
   };
 
   const handleSave = async () => {
@@ -108,7 +110,7 @@ const VendorModal = ({ type, vendor, closeModal, refreshData }: Props) => {
       coverImage: coverImage || undefined,
       package: packageName,
       notes,
-      subCategoryID: selectedSubCategories.map(sc => sc._id),
+      subCategoryID: selectedSubCategories.filter(Boolean).map((sc) => sc._id),
       active,
       request,
       requestStatus,
@@ -261,7 +263,7 @@ const VendorModal = ({ type, vendor, closeModal, refreshData }: Props) => {
                   className="w-full rounded border px-3 py-2 text-sm"
                 >
                   <option value="">Select Category</option>
-                  {categories.map((cat) => (
+                  {categories.filter(Boolean).map((cat) => (
                     <option key={cat._id} value={cat._id}>{cat.categoryName}</option>
                   ))}
                 </select>
@@ -275,7 +277,7 @@ const VendorModal = ({ type, vendor, closeModal, refreshData }: Props) => {
                   disabled={!selectedCategory}
                 >
                   <option value="">Select Subcategory to Add</option>
-                  {subCategories.map((sub) => (
+                  {subCategories.filter(Boolean).map((sub) => (
                     <option key={sub._id} value={sub._id}>{sub.subCategoryName}</option>
                   ))}
                 </select>

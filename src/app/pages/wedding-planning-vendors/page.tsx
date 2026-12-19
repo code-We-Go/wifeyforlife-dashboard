@@ -91,7 +91,7 @@ const WeddingPlanningVendorsPage = () => {
         url += `categoryID=${filterCategoryID}`;
       }
       const res = await axios.get(url);
-      setVendors(res.data.data);
+      setVendors(Array.isArray(res.data?.data) ? res.data.data : []);
     } catch (err) {
       console.error(err);
     }
@@ -100,7 +100,7 @@ const WeddingPlanningVendorsPage = () => {
   const fetchCategories = async () => {
     try {
       const res = await axios.get("/api/categories?type=wedding-planning&all=true");
-      setCategories(res.data.data);
+      setCategories(Array.isArray(res.data?.data) ? res.data.data : []);
     } catch (err) {
       console.error(err);
     }
@@ -109,7 +109,7 @@ const WeddingPlanningVendorsPage = () => {
   const fetchAllSubCategories = async () => {
     try {
       const res = await axios.get("/api/subcategories");
-      setAllSubCategories(res.data.data);
+      setAllSubCategories(Array.isArray(res.data?.data) ? res.data.data : []);
     } catch (err) {
       console.error(err);
     }
@@ -122,7 +122,7 @@ const WeddingPlanningVendorsPage = () => {
         return;
       }
       const res = await axios.get(`/api/subcategories?categoryID=${catID}`);
-      setSubCategories(res.data.data);
+      setSubCategories(Array.isArray(res.data?.data) ? res.data.data : []);
     } catch (err) {
       console.error(err);
     }
@@ -302,8 +302,8 @@ const WeddingPlanningVendorsPage = () => {
           <button
             onClick={() => setActiveTab("vendors")}
             className={`py-2 px-4 font-semibold text-sm transition-colors border-b-2 ${activeTab === "vendors"
-                ? "border-secondary text-secondary"
-                : "border-transparent text-gray-500 hover:text-secondary"
+              ? "border-secondary text-secondary"
+              : "border-transparent text-gray-500 hover:text-secondary"
               }`}
           >
             Manage Vendors ({vendorsCount})
@@ -311,8 +311,8 @@ const WeddingPlanningVendorsPage = () => {
           <button
             onClick={() => setActiveTab("requests")}
             className={`py-2 px-4 font-semibold text-sm transition-colors border-b-2 flex items-center gap-1.5 ${activeTab === "requests"
-                ? "border-secondary text-secondary"
-                : "border-transparent text-gray-500 hover:text-secondary"
+              ? "border-secondary text-secondary"
+              : "border-transparent text-gray-500 hover:text-secondary"
               }`}
           >
             Website Requests
@@ -345,7 +345,7 @@ const WeddingPlanningVendorsPage = () => {
               className="rounded border border-gray-300 px-2 py-1 text-sm outline-none focus:border-secondary bg-white"
             >
               <option value="all">All Categories</option>
-              {categories.map((cat) => (
+              {categories.filter(Boolean).map((cat) => (
                 <option key={cat._id} value={cat._id}>{cat.categoryName}</option>
               ))}
             </select>
@@ -360,7 +360,7 @@ const WeddingPlanningVendorsPage = () => {
               disabled={filterCategoryID === "all"}
             >
               <option value="all">All Subcategories</option>
-              {subCategories.map((sub) => (
+              {subCategories.filter(Boolean).map((sub) => (
                 <option key={sub._id} value={sub._id}>{sub.subCategoryName}</option>
               ))}
             </select>
@@ -534,9 +534,9 @@ const WeddingPlanningVendorsPage = () => {
                             });
                           }}
                           className={`w-full rounded px-2.5 py-1.5 text-xs font-semibold cursor-pointer border focus:outline-none transition-all ${vendor.requestStatus === "Approved" ? "bg-green-100 text-green-800 border-green-300" :
-                              vendor.requestStatus === "Rejected" ? "bg-red-100 text-red-800 border-red-300" :
-                                vendor.requestStatus === "Archived" ? "bg-gray-100 text-gray-800 border-gray-300" :
-                                  "bg-yellow-100 text-yellow-800 border-yellow-300"
+                            vendor.requestStatus === "Rejected" ? "bg-red-100 text-red-800 border-red-300" :
+                              vendor.requestStatus === "Archived" ? "bg-gray-100 text-gray-800 border-gray-300" :
+                                "bg-yellow-100 text-yellow-800 border-yellow-300"
                             }`}
                         >
                           <option value="Pending">Pending</option>
@@ -554,8 +554,8 @@ const WeddingPlanningVendorsPage = () => {
                             inlineUpdateVendor(vendor._id, { active: isAct });
                           }}
                           className={`w-full rounded px-2.5 py-1.5 text-xs font-semibold cursor-pointer border focus:outline-none transition-all ${vendor.active
-                              ? "bg-green-100 text-green-800 border-green-300"
-                              : "bg-red-100 text-red-800 border-red-300"
+                            ? "bg-green-100 text-green-800 border-green-300"
+                            : "bg-red-100 text-red-800 border-red-300"
                             }`}
                         >
                           <option value="true">Yes </option>
