@@ -66,8 +66,9 @@ const ShoppingBestieModal = ({
 
   // Subcategories available for currently selected categories (only unselected ones shown)
   const filteredSubs = subcategories.filter((s) => {
+    if (!s || !s.categoryId) return false;
     const catId = typeof s.categoryId === "object" ? s.categoryId._id : s.categoryId;
-    return form.categoryIds.includes(catId) && !form.subCategoryIds.includes(s._id);
+    return Boolean(catId) && form.categoryIds.includes(catId) && !form.subCategoryIds.includes(s._id);
   });
 
   // Derive category chips from the populated subCategoryObjs
@@ -81,19 +82,22 @@ const ShoppingBestieModal = ({
     if (brand && (type === "edit" || type === "view")) {
       // brand.subCategories is already populated by the API
       const populatedSubs: Array<{ _id: string; name: string; categoryId: { _id: string; name: string } }> =
-        ((brand as any).subCategories ?? []).map((s: any) =>
-          typeof s === "object" && s !== null
-            ? {
-                _id: String(s._id ?? s),
-                name: s.name ?? "",
-                categoryId: typeof s.categoryId === "object"
-                  ? { _id: String(s.categoryId._id), name: s.categoryId.name ?? "" }
-                  : { _id: String(s.categoryId), name: "" },
-              }
-            : { _id: String(s), name: "", categoryId: { _id: "", name: "" } }
-        );
+        ((brand as any).subCategories ?? [])
+          .filter(Boolean)
+          .map((s: any) =>
+            typeof s === "object" && s !== null
+              ? {
+                  _id: String(s._id ?? s),
+                  name: s.name ?? "",
+                  categoryId:
+                    typeof s.categoryId === "object" && s.categoryId !== null
+                      ? { _id: String(s.categoryId._id ?? ""), name: s.categoryId.name ?? "" }
+                      : { _id: String(s.categoryId ?? ""), name: "" },
+                }
+              : { _id: String(s), name: "", categoryId: { _id: "", name: "" } }
+          );
 
-      const catIds = Array.from(new Set(populatedSubs.map((s) => s.categoryId._id)));
+      const catIds = Array.from(new Set(populatedSubs.map((s) => s.categoryId._id).filter(Boolean)));
 
       setForm({
         name: brand.name || "",
@@ -141,7 +145,10 @@ const ShoppingBestieModal = ({
   const toggleSubCategory = (subId: string) => {
     const sub = subcategories.find((s) => s._id === subId);
     if (!sub) return;
-    const catId = typeof sub.categoryId === "object" ? sub.categoryId._id : sub.categoryId;
+    const catId =
+      typeof sub.categoryId === "object" && sub.categoryId !== null
+        ? sub.categoryId._id
+        : sub.categoryId ?? "";
     const catName = categories.find((c) => c._id === catId)?.name ?? "";
     const isSelected = form.subCategoryIds.includes(subId);
     setForm((prev) => ({

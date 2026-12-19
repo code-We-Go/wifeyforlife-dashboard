@@ -94,9 +94,9 @@ const CatModal = ({
     } else if (state.mode === "edit-sub" && state.sub) {
       setName(state.sub.name);
       const catId =
-        typeof state.sub.categoryId === "object"
+        typeof state.sub.categoryId === "object" && state.sub.categoryId !== null
           ? state.sub.categoryId._id
-          : state.sub.categoryId;
+          : state.sub.categoryId ?? "";
       setSelectedCatId(catId);
       setIsActive((state.sub as any).isActive !== false);
     } else {
@@ -154,10 +154,10 @@ const CatModal = ({
     state.mode === "add-cat"
       ? "Add Category"
       : state.mode === "edit-cat"
-      ? "Edit Category"
-      : state.mode === "add-sub"
-      ? "Add Sub-Category"
-      : "Edit Sub-Category";
+        ? "Edit Category"
+        : state.mode === "add-sub"
+          ? "Add Sub-Category"
+          : "Edit Sub-Category";
 
   return (
     <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
@@ -317,14 +317,14 @@ const ShoppingBestieComponent = () => {
   const handleNextLightbox = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (lightbox && lightbox.currentIndex < lightbox.images.length - 1) {
-      setLightbox({...lightbox, currentIndex: lightbox.currentIndex + 1});
+      setLightbox({ ...lightbox, currentIndex: lightbox.currentIndex + 1 });
     }
   };
 
   const handlePrevLightbox = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (lightbox && lightbox.currentIndex > 0) {
-      setLightbox({...lightbox, currentIndex: lightbox.currentIndex - 1});
+      setLightbox({ ...lightbox, currentIndex: lightbox.currentIndex - 1 });
     }
   };
 
@@ -493,7 +493,7 @@ const ShoppingBestieComponent = () => {
 
   const getBrandSubCategoryNames = (brand: Brand): string[] =>
     ((brand as any).subCategories ?? []).map((s: any) =>
-      typeof s === "object" ? s.name ?? "" : ""
+      typeof s === "object" && s !== null ? s.name ?? "" : ""
     ).filter(Boolean);
 
   const filteredBrands = brands.filter((b) => {
@@ -626,21 +626,20 @@ const ShoppingBestieComponent = () => {
               <button
                 key={tab}
                 onClick={() => setActiveTab(tab)}
-                className={`relative rounded-lg px-5 py-2 text-sm font-semibold transition-all duration-200 ${
-                  activeTab === tab
+                className={`relative rounded-lg px-5 py-2 text-sm font-semibold transition-all duration-200 ${activeTab === tab
                     ? "bg-white text-primary shadow-sm"
                     : "text-white/70 hover:text-white"
-                }`}
+                  }`}
               >
                 {tab === "brands"
                   ? "📋 Brands"
                   : tab === "newBrands"
-                  ? "🆕 New Brands"
-                  : tab === "reviews"
-                  ? "⭐ Reviews"
-                  : tab === "analytics"
-                  ? "📊 Analytics"
-                  : "🗂️ Categories"}
+                    ? "🆕 New Brands"
+                    : tab === "reviews"
+                      ? "⭐ Reviews"
+                      : tab === "analytics"
+                        ? "📊 Analytics"
+                        : "🗂️ Categories"}
                 {tab === "newBrands" && pendingBrands.length > 0 && (
                   <span className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold text-white shadow">
                     {pendingBrands.length}
@@ -829,7 +828,7 @@ const ShoppingBestieComponent = () => {
                   const displayName = u?.firstName || u?.lastName
                     ? `${u?.firstName ?? ""} ${u?.lastName ?? ""}`.trim()
                     : (review.userName ?? "?");
-                  
+
                   return (
                     <div
                       key={review._id}
@@ -885,7 +884,7 @@ const ShoppingBestieComponent = () => {
                             {review.comment}
                           </p>
                         )}
-                        
+
                         {(review.images && review.images.length > 0) && (
                           <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
                             {review.images.map((img: string, idx: number) => (
@@ -1051,13 +1050,13 @@ const ShoppingBestieComponent = () => {
                           <td className="px-4 py-3">
                             <div className="flex items-center justify-center gap-2">
                               <button onClick={() => openBrandModal("view", brand)} title="View" className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 hover:text-primary">
-                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
                               </button>
                               <button onClick={() => openBrandModal("edit", brand)} title="Edit" className="rounded-lg p-1.5 text-gray-500 hover:bg-blue-50 hover:text-blue-600">
-                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
                               </button>
                               <button onClick={() => handleDeleteBrand(brand._id)} title="Delete" className="rounded-lg p-1.5 text-gray-500 hover:bg-red-50 hover:text-red-600">
-                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                               </button>
                             </div>
                           </td>
@@ -1241,10 +1240,10 @@ const ShoppingBestieComponent = () => {
                           <td className="px-5 py-3">
                             <div className="flex items-center justify-center gap-2">
                               <button onClick={() => setCatModalState({ open: true, mode: "edit-cat", cat })} className="rounded-lg p-1.5 text-gray-500 hover:bg-blue-50 hover:text-blue-600">
-                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
                               </button>
                               <button onClick={() => handleDeleteCategory(cat._id)} className="rounded-lg p-1.5 text-gray-500 hover:bg-red-50 hover:text-red-600">
-                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                               </button>
                             </div>
                           </td>
@@ -1293,8 +1292,8 @@ const ShoppingBestieComponent = () => {
                     ) : (
                       shoppingSubcategories.map((sub) => {
                         const parentName =
-                          typeof sub.categoryId === "object"
-                            ? (sub.categoryId as any).name
+                          typeof sub.categoryId === "object" && sub.categoryId !== null
+                            ? (sub.categoryId as any).name || "—"
                             : shoppingCategories.find((c) => c._id === sub.categoryId)?.name || "—";
                         return (
                           <tr key={sub._id} className="border-t border-gray-100 hover:bg-gray-50 transition-colors">
@@ -1310,10 +1309,10 @@ const ShoppingBestieComponent = () => {
                             <td className="px-5 py-3">
                               <div className="flex items-center justify-center gap-2">
                                 <button onClick={() => setCatModalState({ open: true, mode: "edit-sub", sub })} className="rounded-lg p-1.5 text-gray-500 hover:bg-blue-50 hover:text-blue-600">
-                                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
                                 </button>
                                 <button onClick={() => handleDeleteSubcategory(sub._id)} className="rounded-lg p-1.5 text-gray-500 hover:bg-red-50 hover:text-red-600">
-                                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                                 </button>
                               </div>
                             </td>
@@ -1359,7 +1358,7 @@ const ShoppingBestieComponent = () => {
 
       {/* ── Lightbox Modal ── */}
       {lightbox && (
-        <div 
+        <div
           className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/95 backdrop-blur-md"
           onClick={() => setLightbox(null)}
           onTouchStart={onTouchStart}
@@ -1375,7 +1374,7 @@ const ShoppingBestieComponent = () => {
           >
             ✕
           </button>
-          
+
           {lightbox.currentIndex > 0 && (
             <button
               className="absolute left-4 top-1/2 -translate-y-1/2 text-white hover:text-gray-300 bg-white/10 hover:bg-white/20 rounded-full h-12 w-12 flex items-center justify-center transition-all z-50 text-3xl pb-1"
@@ -1389,11 +1388,11 @@ const ShoppingBestieComponent = () => {
             className="relative w-full h-full max-w-6xl max-h-[95vh] flex items-center justify-center p-4 lg:p-12"
             onClick={(e) => e.stopPropagation()}
           >
-            <CldImage 
+            <CldImage
               width="1200"
               height="1200"
-              src={lightbox.images[lightbox.currentIndex]} 
-              alt={`Review attachment ${lightbox.currentIndex + 1}`} 
+              src={lightbox.images[lightbox.currentIndex]}
+              alt={`Review attachment ${lightbox.currentIndex + 1}`}
               className="max-w-full max-h-full object-contain select-none drop-shadow-2xl rounded-sm"
               preserveTransformations
             />
