@@ -6,10 +6,31 @@ export interface IRecipient {
   seenAt?: Date;
 }
 
+export type NotificationDestinationType =
+  | "product"
+  | "playlist"
+  | "session"
+  | "blog"
+  | "experience"
+  | "partner";
+
+export const NOTIFICATION_DESTINATION_TYPES: NotificationDestinationType[] = [
+  "product",
+  "playlist",
+  "session",
+  "blog",
+  "experience",
+  "partner",
+];
+
 export interface INotification extends Document {
   title: string;
   body: string;
   link?: string;
+  destinationType?: NotificationDestinationType;
+  destinationId?: string;
+  destinationUrl?: string;
+  buttonLabel?: string;
   targetType: "all" | "specific";
   recipients: IRecipient[];
   deliveryStats: {
@@ -54,6 +75,24 @@ const NotificationSchema = new Schema<INotification>(
     link: {
       type: String,
       required: false,
+    },
+    destinationType: {
+      type: String,
+      enum: NOTIFICATION_DESTINATION_TYPES,
+      required: false,
+    },
+    destinationId: {
+      type: String,
+      required: false,
+    },
+    destinationUrl: {
+      type: String,
+      required: false,
+    },
+    buttonLabel: {
+      type: String,
+      required: false,
+      maxlength: 24,
     },
     targetType: {
       type: String,

@@ -1,5 +1,8 @@
+import mongoose from "mongoose";
 import { ConnectDB } from "@/config/db";
 import NotificationModel from "@/app/models/notificationModel";
+import NotificationStatsModel from "@/app/models/notificationStatsModel";
+import { resolveDestinationLabelsMap } from "@/lib/notificationDestinations";
 import { NextResponse } from "next/server";
 
 const loadDB = async () => {
@@ -24,22 +27,90 @@ function chunkArray<T>(arr: T[], size: number): T[][] {
   return chunks;
 }
 
-// ─── GET: Fetch a single notification with populated recipients ──────────────
+// ─── GET: Fetch notification detail from stats + live doc (if still exists) ──
 export async function GET(
   _req: Request,
-  { params }: { params: Promise<{ id: string }> }
+  { params }: { params: Promise<{ id: string }> },
 ) {
   try {
     await ConnectDB();
     const { id } = await params;
 
-    const notification = await NotificationModel.findById(id)
-      .populate("recipients.userId", "username email firstName lastName imageURL")
-      .lean();
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse("Invalid notification ID", 400);
+    }
 
-    if (!notification) {
+    const objId = new mongoose.Types.ObjectId(id);
+    const [stats, live] = await Promise.all([
+      NotificationStatsModel.findOne({ notificationId: objId }).lean() as Promise<any>,
+      NotificationModel.findById(objId)
+        .populate("recipients.userId", "username email firstName lastName imageURL")
+        .lean() as Promise<any>,
+    ]);
+
+    if (!stats && !live) {
       return errorResponse("Notification not found", 404);
     }
+
+    const destType = stats?.destinationType ?? live?.destinationType;
+    const destId = stats?.destinationId ?? live?.destinationId;
+    const labelMap = await resolveDestinationLabelsMap([
+      { destinationType: destType, destinationId: destId },
+    ]);
+    const destinationLabel =
+      destType && destId ? labelMap.get(`${destType}:${destId}`) : undefined;
+
+    const isDeleted = Boolean(stats?.deletedAt);
+    const isExpired = !isDeleted && !live;
+    const status: "active" | "deleted" | "expired" = isDeleted
+      ? "deleted"
+      : isExpired
+        ? "expired"
+        : "active";
+
+    const openedFromPush = stats?.openedFromPush ?? 0;
+    const openedFromInbox = stats?.openedFromInbox ?? 0;
+    const openedTotal = openedFromPush + openedFromInbox;
+    const tapped = stats?.tapped ?? 0;
+    const booked = stats?.booked ?? 0;
+    const tapRate = openedTotal > 0 ? tapped / openedTotal : 0;
+
+    const targetType = stats?.targetType ?? live?.targetType;
+
+    const notification = {
+      _id: id,
+      title: stats?.title ?? live?.title,
+      body: live?.body ?? "",
+      link: live?.link,
+      destinationType: destType,
+      destinationId: destId,
+      destinationUrl: live?.destinationUrl,
+      destinationLabel,
+      buttonLabel: live?.buttonLabel,
+      partnerId: stats?.partnerId ? String(stats.partnerId) : undefined,
+      targetType,
+      recipients:
+        targetType === "specific" && Array.isArray(live?.recipients)
+          ? live.recipients
+          : [],
+      deliveryStats: {
+        requested: stats?.requested ?? live?.deliveryStats?.requested ?? 0,
+        delivered: stats?.delivered ?? live?.deliveryStats?.delivered ?? 0,
+        failed: stats?.failed ?? live?.deliveryStats?.failed ?? 0,
+      },
+      engagementStats: {
+        openedFromPush,
+        openedFromInbox,
+        openedTotal,
+        tapped,
+        booked,
+        tapRate,
+      },
+      ticketCount: live?.ticketIds?.length ?? 0,
+      status,
+      deletedAt: stats?.deletedAt,
+      createdAt: stats?.sentAt ?? live?.createdAt,
+    };
 
     return successResponse({ notification });
   } catch (error: unknown) {
@@ -53,22 +124,29 @@ export async function GET(
 // ─── PATCH: Refresh delivery receipts from Expo ──────────────────────────────
 export async function PATCH(
   _req: Request,
-  { params }: { params: Promise<{ id: string }> }
+  { params }: { params: Promise<{ id: string }> },
 ) {
   try {
     await ConnectDB();
     const { id } = await params;
 
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse("Invalid notification ID", 400);
+    }
+
     const notification = await NotificationModel.findById(id);
     if (!notification) {
-      return errorResponse("Notification not found", 404);
+      return errorResponse(
+        "Notification no longer exists (deleted or expired), so receipts cannot be refreshed.",
+        404,
+      );
     }
 
     const ticketIds: string[] = notification.ticketIds || [];
     if (!ticketIds || ticketIds.length === 0) {
       return errorResponse(
         "No Expo ticket IDs recorded for this notification. (Detailed tracking is active for all newly sent notifications)",
-        400
+        400,
       );
     }
 
@@ -89,10 +167,12 @@ export async function PATCH(
         continue;
       }
 
-      const json = (await res.json()) as { data?: Record<string, { status: string; details?: { error?: string } }> };
+      const json = (await res.json()) as {
+        data?: Record<string, { status: string; details?: { error?: string } }>;
+      };
       const receipts = json.data ?? {};
 
-      for (const [_, receipt] of Object.entries(receipts)) {
+      for (const [, receipt] of Object.entries(receipts)) {
         if (receipt.status === "ok") {
           delivered++;
         } else {
@@ -101,14 +181,21 @@ export async function PATCH(
       }
     }
 
-    // Update deliveryStats if receipts were returned
+    // Update deliveryStats on both Notification and NotificationStats
     if (delivered > 0 || failed > 0) {
-      notification.deliveryStats = {
+      const updatedDelivery = {
         requested: ticketIds.length,
         delivered,
         failed,
       };
-      await notification.save();
+      notification.deliveryStats = updatedDelivery;
+      await Promise.all([
+        notification.save(),
+        NotificationStatsModel.updateOne(
+          { notificationId: notification._id },
+          { $set: updatedDelivery },
+        ),
+      ]);
     }
 
     return successResponse({
@@ -118,24 +205,34 @@ export async function PATCH(
     });
   } catch (error: unknown) {
     const message =
-      error instanceof Error ? error.message : "Failed to refresh delivery status";
+      error instanceof Error
+        ? error.message
+        : "Failed to refresh delivery status";
     console.error("Error refreshing delivery status:", error);
     return errorResponse(message);
   }
 }
 
-// ─── DELETE: Delete a single notification ────────────────────────────────────
+// ─── DELETE: Remove notification from inbox, keep stats with deletedAt ───────
 export async function DELETE(
   _req: Request,
-  { params }: { params: Promise<{ id: string }> }
+  { params }: { params: Promise<{ id: string }> },
 ) {
   try {
     await ConnectDB();
     const { id } = await params;
 
-    const deleted = await NotificationModel.findByIdAndDelete(id);
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse("Invalid notification ID", 400);
+    }
 
-    if (!deleted) {
+    const deleted = await NotificationModel.findByIdAndDelete(id);
+    const statsUpdate = await NotificationStatsModel.updateOne(
+      { notificationId: new mongoose.Types.ObjectId(id) },
+      { $set: { deletedAt: new Date() } },
+    );
+
+    if (!deleted && statsUpdate.matchedCount === 0) {
       return errorResponse("Notification not found", 404);
     }
 

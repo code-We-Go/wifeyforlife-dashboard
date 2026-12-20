@@ -1,6 +1,12 @@
+import mongoose from "mongoose";
 import { ConnectDB } from "@/config/db";
 import UserModel from "@/app/models/userModel";
 import NotificationModel from "@/app/models/notificationModel";
+import NotificationStatsModel from "@/app/models/notificationStatsModel";
+import {
+  resolveDestinationLabelsMap,
+  validateAndResolveDestination,
+} from "@/lib/notificationDestinations";
 import { NextResponse } from "next/server";
 
 const loadDB = async () => {
@@ -21,7 +27,7 @@ type ExpoPushMessage = {
   to: string;
   title: string;
   body: string;
-  data?: Record<string, unknown>;
+  data?: Record<string, string>;
   sound?: "default" | null;
 };
 
@@ -52,7 +58,7 @@ type ExpoPushReceiptsResponse = {
 type SendPayload = {
   title: string;
   body: string;
-  data?: Record<string, unknown>;
+  data?: Record<string, string>;
   sound?: "default" | null;
 };
 
@@ -87,7 +93,7 @@ const sleep = async (ms: number) => {
 
 const sendAndTrackExpoPush = async (
   tokens: string[],
-  payload: SendPayload
+  payload: SendPayload,
 ): Promise<SendAndTrackResult> => {
   const uniqueTokens = [...new Set(tokens.map((t) => t.trim()))].filter(Boolean);
   const messageChunks = chunkArray(uniqueTokens, 100);
@@ -143,7 +149,7 @@ const sendAndTrackExpoPush = async (
         "Expo ticket count mismatch",
         tickets.length,
         "vs",
-        tokenChunk.length
+        tokenChunk.length,
       );
     }
   }
@@ -204,26 +210,103 @@ const sendAndTrackExpoPush = async (
   };
 };
 
-// ─── GET: Fetch notification history for dashboard ───────────────────────────
-export async function GET() {
+// ─── GET: Fetch notification history from notificationStats ──────────────────
+export async function GET(req: Request) {
   try {
     await ConnectDB();
-    const notifications = await NotificationModel.find()
-      .sort({ createdAt: -1 })
+    const { searchParams } = new URL(req.url);
+    const partnerId = searchParams.get("partnerId")?.trim();
+
+    const statsQuery: Record<string, unknown> = {};
+    if (partnerId && partnerId !== "all") {
+      if (!mongoose.Types.ObjectId.isValid(partnerId)) {
+        return errorResponse("Invalid partnerId", 400);
+      }
+      statsQuery.partnerId = new mongoose.Types.ObjectId(partnerId);
+    }
+
+    const statsList = await NotificationStatsModel.find(statsQuery)
+      .sort({ sentAt: -1 })
       .lean();
 
-    const mapped = notifications.map((n) => {
-      const total = n.recipients?.length ?? 0;
+    const notificationIds = statsList.map((s: any) => s.notificationId);
+    const liveNotifications = notificationIds.length
+      ? await NotificationModel.find({ _id: { $in: notificationIds } })
+          .select(
+            "body link destinationType destinationId destinationUrl buttonLabel recipients ticketIds",
+          )
+          .lean()
+      : [];
+
+    const liveMap = new Map<string, any>();
+    for (const n of liveNotifications as any[]) {
+      liveMap.set(String(n._id), n);
+    }
+
+    const labelMap = await resolveDestinationLabelsMap(
+      statsList.map((s: any) => {
+        const live = liveMap.get(String(s.notificationId));
+        return {
+          destinationType: s.destinationType ?? live?.destinationType,
+          destinationId: s.destinationId ?? live?.destinationId,
+        };
+      }),
+    );
+
+    const mapped = statsList.map((s: any) => {
+      const idStr = String(s.notificationId);
+      const live = liveMap.get(idStr);
+      const destType = s.destinationType ?? live?.destinationType;
+      const destId = s.destinationId ?? live?.destinationId;
+      const destinationLabel =
+        destType && destId ? labelMap.get(`${destType}:${destId}`) : undefined;
+
+      const isDeleted = Boolean(s.deletedAt);
+      const isExpired = !isDeleted && !live;
+      const status: "active" | "deleted" | "expired" = isDeleted
+        ? "deleted"
+        : isExpired
+          ? "expired"
+          : "active";
+
+      const openedFromPush = s.openedFromPush ?? 0;
+      const openedFromInbox = s.openedFromInbox ?? 0;
+      const openedTotal = openedFromPush + openedFromInbox;
+      const tapped = s.tapped ?? 0;
+      const booked = s.booked ?? 0;
+      const tapRate = openedTotal > 0 ? tapped / openedTotal : 0;
+
       return {
-        _id: n._id,
-        title: n.title,
-        body: n.body,
-        link: n.link,
-        targetType: n.targetType,
-        totalRecipients: total,
-        deliveryStats: n.deliveryStats,
-        ticketCount: n.ticketIds?.length ?? 0,
-        createdAt: n.createdAt,
+        _id: idStr,
+        title: s.title,
+        body: live?.body ?? "",
+        link: live?.link,
+        destinationType: destType,
+        destinationId: destId,
+        destinationUrl: live?.destinationUrl,
+        destinationLabel,
+        buttonLabel: live?.buttonLabel,
+        partnerId: s.partnerId ? String(s.partnerId) : undefined,
+        targetType: s.targetType,
+        totalRecipients:
+          s.targetType === "specific" ? (live?.recipients?.length ?? 0) : 0,
+        deliveryStats: {
+          requested: s.requested ?? 0,
+          delivered: s.delivered ?? 0,
+          failed: s.failed ?? 0,
+        },
+        engagementStats: {
+          openedFromPush,
+          openedFromInbox,
+          openedTotal,
+          tapped,
+          booked,
+          tapRate,
+        },
+        ticketCount: live?.ticketIds?.length ?? 0,
+        status,
+        deletedAt: s.deletedAt,
+        createdAt: s.sentAt,
       };
     });
 
@@ -236,29 +319,62 @@ export async function GET() {
   }
 }
 
-// ─── POST: Send push + persist notification ──────────────────────────────────
+// ─── POST: Create notification + stats first, then send push via Expo ────────
 export async function POST(req: Request) {
   try {
     await ConnectDB();
     const data = await req.json();
-    const { userIds, title, message, link } = data as {
+    const {
+      userIds,
+      title,
+      message,
+      destinationType,
+      destinationId,
+      destinationUrl,
+      buttonLabel,
+    } = data as {
       userIds?: unknown;
       title?: string;
       message?: string;
-      link?: string;
+      destinationType?: string;
+      destinationId?: string;
+      destinationUrl?: string;
+      buttonLabel?: string;
     };
 
-    if (!title || !message) {
+    const cleanTitle = typeof title === "string" ? title.trim() : "";
+    const cleanMessage = typeof message === "string" ? message.trim() : "";
+    const cleanButtonLabel =
+      typeof buttonLabel === "string" ? buttonLabel.trim() : "";
+
+    if (!cleanTitle || !cleanMessage) {
       return errorResponse("Title and message are required", 400);
+    }
+
+    if (cleanButtonLabel.length > 24) {
+      return errorResponse("Button label must be 24 characters or fewer", 400);
     }
 
     if (!Array.isArray(userIds) || userIds.length === 0) {
       return errorResponse("User selection is required", 400);
     }
 
-    const isAll = userIds.includes("all");
+    // Validate destination against the matching collection
+    const { destination, error: destinationError } =
+      await validateAndResolveDestination({
+        destinationType,
+        destinationId,
+        destinationUrl,
+      });
 
-    let query: Record<string, unknown> = {
+    if (destinationError) {
+      return errorResponse(destinationError, 400);
+    }
+
+    const isAll = userIds.includes("all");
+    const targetType: "all" | "specific" = isAll ? "all" : "specific";
+
+    const query: Record<string, unknown> = {
       pushToken: { $exists: true, $nin: [null, ""] },
     };
 
@@ -267,47 +383,124 @@ export async function POST(req: Request) {
     }
 
     const users = await UserModel.find(query).select("pushToken");
-    const tokens = users
-      .map((u) => u.pushToken as string)
-      .filter(Boolean);
+    const tokens = users.map((u) => u.pushToken as string).filter(Boolean);
 
     if (tokens.length === 0) {
       return errorResponse("No valid push tokens found for selected users", 404);
     }
 
-    const expoPayload: SendPayload = {
-      title,
-      body: message,
-      ...(link && String(link).trim() !== ""
-        ? { data: { link: String(link).trim() } }
+    // 1. Create the notification record FIRST (so its _id goes into the push payload)
+    //    For "all" sends, stop writing recipients[].
+    const notification = await NotificationModel.create({
+      title: cleanTitle,
+      body: cleanMessage,
+      ...(destination
+        ? {
+            destinationType: destination.destinationType,
+            destinationId: destination.destinationId,
+            ...(destination.destinationUrl
+              ? { destinationUrl: destination.destinationUrl }
+              : {}),
+          }
         : {}),
-    };
+      ...(cleanButtonLabel ? { buttonLabel: cleanButtonLabel } : {}),
+      targetType,
+      recipients: isAll
+        ? []
+        : users.map((u) => ({
+            userId: u._id,
+            seen: false,
+          })),
+      deliveryStats: {
+        requested: 0,
+        delivered: 0,
+        failed: 0,
+      },
+      ticketIds: [],
+    });
 
-    const result = await sendAndTrackExpoPush(tokens, expoPayload);
+    const sentAt = notification.createdAt ?? new Date();
+
+    // 2. Create the permanent notificationStats record alongside it
+    await NotificationStatsModel.create({
+      notificationId: notification._id,
+      title: cleanTitle,
+      sentAt,
+      targetType,
+      ...(destination
+        ? {
+            destinationType: destination.destinationType,
+            destinationId: destination.destinationId,
+            ...(destination.partnerId ? { partnerId: destination.partnerId } : {}),
+          }
+        : {}),
+      requested: 0,
+      delivered: 0,
+      failed: 0,
+      openedFromPush: 0,
+      openedFromInbox: 0,
+      tapped: 0,
+      booked: 0,
+    });
+
+    // 3. Build flat-string Expo data payload (omit empty keys)
+    const expoData: Record<string, string> = {
+      notificationId: String(notification._id),
+    };
+    if (destination) {
+      expoData.destinationType = destination.destinationType;
+      expoData.destinationId = destination.destinationId;
+      if (destination.destinationUrl) {
+        expoData.destinationUrl = destination.destinationUrl;
+      }
+      if (destination.partnerLink) {
+        expoData.partnerLink = destination.partnerLink;
+      }
+    }
+    if (cleanButtonLabel) {
+      expoData.buttonLabel = cleanButtonLabel;
+    }
+
+    // 4. Send push notifications and collect receipts
+    const result = await sendAndTrackExpoPush(tokens, {
+      title: cleanTitle,
+      body: cleanMessage,
+      data: expoData,
+    });
     console.log("Expo push result:", JSON.stringify(result));
 
-    // Persist notification with recipients
-    const notification = await NotificationModel.create({
-      title,
-      body: message,
-      link: link && String(link).trim() !== "" ? String(link).trim() : undefined,
-      targetType: isAll ? "all" : "specific",
-      recipients: users.map((u) => ({
-        userId: u._id,
-        seen: false,
-      })),
-      deliveryStats: {
-        requested: result.requested,
-        delivered: result.delivered,
-        failed: result.failed,
-      },
-      ticketIds: result.ticketIds,
-    });
+    // 5. Update delivery stats and ticket IDs on both records
+    await Promise.all([
+      NotificationModel.updateOne(
+        { _id: notification._id },
+        {
+          $set: {
+            deliveryStats: {
+              requested: result.requested,
+              delivered: result.delivered,
+              failed: result.failed,
+            },
+            ticketIds: result.ticketIds,
+          },
+        },
+      ),
+      NotificationStatsModel.updateOne(
+        { notificationId: notification._id },
+        {
+          $set: {
+            requested: result.requested,
+            delivered: result.delivered,
+            failed: result.failed,
+          },
+        },
+      ),
+    ]);
 
     return successResponse({
       message: "Notifications sent",
       tokenCount: tokens.length,
       notificationId: notification._id,
+      destinationLabel: destination?.displayLabel,
       ...result,
     });
   } catch (error: unknown) {
@@ -318,9 +511,10 @@ export async function POST(req: Request) {
   }
 }
 
-// ─── DELETE: Remove a notification by ID ─────────────────────────────────────
+// ─── DELETE: Remove notification from inbox, keep stats with deletedAt ───────
 export async function DELETE(req: Request) {
   try {
+    await ConnectDB();
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
 
@@ -328,9 +522,17 @@ export async function DELETE(req: Request) {
       return errorResponse("Notification ID is required", 400);
     }
 
-    const deleted = await NotificationModel.findByIdAndDelete(id);
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse("Invalid notification ID", 400);
+    }
 
-    if (!deleted) {
+    const deleted = await NotificationModel.findByIdAndDelete(id);
+    const statsUpdate = await NotificationStatsModel.updateOne(
+      { notificationId: new mongoose.Types.ObjectId(id) },
+      { $set: { deletedAt: new Date() } },
+    );
+
+    if (!deleted && statsUpdate.matchedCount === 0) {
       return errorResponse("Notification not found", 404);
     }
 
