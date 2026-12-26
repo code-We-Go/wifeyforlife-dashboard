@@ -173,6 +173,14 @@ const OrderComponent = ({
           >
             {order.paymentID || order._id}
           </p>
+          {order.isSubscriptionOrder && (
+            <span
+              onClick={() => setDetailsModal(true)}
+              className="cursor-pointer rounded-full bg-purple-600 px-2.5 py-0.5 text-[11px] font-bold text-white shadow-sm hover:bg-purple-700"
+            >
+              Subscription
+            </span>
+          )}
           {editionDisplay && (
             <span
               onClick={() => setDetailsModal(true)}

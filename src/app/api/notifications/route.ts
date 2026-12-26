@@ -34,10 +34,10 @@ type ExpoPushMessage = {
 type ExpoPushTicket =
   | { status: "ok"; id: string }
   | {
-      status: "error";
-      message?: string;
-      details?: { error?: string; expoPushToken?: string };
-    };
+    status: "error";
+    message?: string;
+    details?: { error?: string; expoPushToken?: string };
+  };
 
 type ExpoPushSendResponse = {
   data?: ExpoPushTicket[];
@@ -101,6 +101,7 @@ const sendAndTrackExpoPush = async (
   let sendAccepted = 0;
   let sendRejected = 0;
   const ticketIds: string[] = [];
+  const failures: SendAndTrackResult["failures"] = [];
 
   const dataPayload =
     payload.data && Object.keys(payload.data).length > 0
@@ -125,7 +126,17 @@ const sendAndTrackExpoPush = async (
     const json = (await res.json()) as ExpoPushSendResponse;
 
     if (!res.ok) {
+      const httpError =
+        json.errors?.map((e) => e.message || e.code).filter(Boolean).join("; ") ||
+        `HTTP ${res.status}`;
+      console.error("Expo push/send HTTP error:", res.status, json);
       sendRejected += tokenChunk.length;
+      for (const token of tokenChunk) {
+        failures.push({
+          ticketId: token,
+          error: `SendRequestFailed: ${httpError}`,
+        });
+      }
       continue;
     }
 
@@ -135,12 +146,25 @@ const sendAndTrackExpoPush = async (
 
     const tickets = json.data ?? [];
 
-    for (const ticket of tickets) {
+    for (let i = 0; i < tickets.length; i++) {
+      const ticket = tickets[i];
       if (ticket.status === "ok") {
         sendAccepted++;
         ticketIds.push(ticket.id);
       } else {
         sendRejected++;
+        const reason =
+          ticket.details?.error ?? ticket.message ?? "UnknownSendError";
+        console.error("Expo push ticket rejected:", {
+          token: tokenChunk[i],
+          reason,
+          message: ticket.message,
+          details: ticket.details,
+        });
+        failures.push({
+          ticketId: ticket.details?.expoPushToken ?? tokenChunk[i] ?? "unknown",
+          error: reason,
+        });
       }
     }
 
@@ -159,7 +183,6 @@ const sendAndTrackExpoPush = async (
 
   let delivered = 0;
   let failed = 0;
-  const failures: SendAndTrackResult["failures"] = [];
 
   const receiptIdChunks = chunkArray(ticketIds, 300);
 
@@ -232,10 +255,10 @@ export async function GET(req: Request) {
     const notificationIds = statsList.map((s: any) => s.notificationId);
     const liveNotifications = notificationIds.length
       ? await NotificationModel.find({ _id: { $in: notificationIds } })
-          .select(
-            "body link destinationType destinationId destinationUrl buttonLabel recipients ticketIds",
-          )
-          .lean()
+        .select(
+          "body link destinationType destinationId destinationUrl buttonLabel recipients ticketIds",
+        )
+        .lean()
       : [];
 
     const liveMap = new Map<string, any>();
@@ -396,21 +419,21 @@ export async function POST(req: Request) {
       body: cleanMessage,
       ...(destination
         ? {
-            destinationType: destination.destinationType,
-            destinationId: destination.destinationId,
-            ...(destination.destinationUrl
-              ? { destinationUrl: destination.destinationUrl }
-              : {}),
-          }
+          destinationType: destination.destinationType,
+          destinationId: destination.destinationId,
+          ...(destination.destinationUrl
+            ? { destinationUrl: destination.destinationUrl }
+            : {}),
+        }
         : {}),
       ...(cleanButtonLabel ? { buttonLabel: cleanButtonLabel } : {}),
       targetType,
       recipients: isAll
         ? []
         : users.map((u) => ({
-            userId: u._id,
-            seen: false,
-          })),
+          userId: u._id,
+          seen: false,
+        })),
       deliveryStats: {
         requested: 0,
         delivered: 0,
@@ -429,10 +452,10 @@ export async function POST(req: Request) {
       targetType,
       ...(destination
         ? {
-            destinationType: destination.destinationType,
-            destinationId: destination.destinationId,
-            ...(destination.partnerId ? { partnerId: destination.partnerId } : {}),
-          }
+          destinationType: destination.destinationType,
+          destinationId: destination.destinationId,
+          ...(destination.partnerId ? { partnerId: destination.partnerId } : {}),
+        }
         : {}),
       requested: 0,
       delivered: 0,

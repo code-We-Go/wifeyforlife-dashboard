@@ -25,7 +25,7 @@ function formatSubsAsOrder(subs: any[], productTitleMap?: Map<string, string>) {
     const candidates = nonZeroSubs.length > 0 ? nonZeroSubs : sortedSubs;
     master = candidates.reduce((max, sub) => ((sub.total || 0) > (max.total || 0) ? sub : max), candidates[0]);
   }
-  
+
   const cart: any[] = [];
   const pkgComponentsMap = new Map<
     string,
@@ -216,10 +216,10 @@ function formatSubsAsOrder(subs: any[], productTitleMap?: Map<string, string>) {
     fulfillmentItems: Array.isArray(master.fulfillmentItems) ? master.fulfillmentItems : [],
     packageInventoryComponents:
       master.fulfillmentItemsManuallySet ||
-      (Array.isArray(master.fulfillmentItems) &&
-        master.fulfillmentItems.some((fi: any) =>
-          String(fi?.slotId || "").startsWith("pkg_")
-        ))
+        (Array.isArray(master.fulfillmentItems) &&
+          master.fulfillmentItems.some((fi: any) =>
+            String(fi?.slotId || "").startsWith("pkg_")
+          ))
         ? []
         : Array.from(pkgComponentsMap.values()),
     edition: master.edition || sortedSubs.find(s => s.edition)?.edition,
@@ -377,6 +377,7 @@ export async function GET(req: Request) {
   const orderDate = searchParams.get("orderDate");
   const email = searchParams.get("email");
   const statusParam = searchParams.get("status");
+  const orderType = searchParams.get("orderType"); // "subscription" | "standard" | null
 
   if (email) {
     try {
@@ -427,44 +428,48 @@ export async function GET(req: Request) {
       });
 
       // Preload product titles for package inventoryComponents in a single query
-    const componentProductIds = new Set<string>();
-    for (const group of Object.values(groupedSubs)) {
-      for (const sub of group) {
-        const comps = sub?.packageID?.inventoryComponents;
-        if (Array.isArray(comps)) {
-          for (const c of comps) {
-            const cid = c?.productId?._id?.toString() || c?.productId?.toString();
-            if (cid && mongoose.Types.ObjectId.isValid(cid)) {
-              componentProductIds.add(cid);
+      const componentProductIds = new Set<string>();
+      for (const group of Object.values(groupedSubs)) {
+        for (const sub of group) {
+          const comps = sub?.packageID?.inventoryComponents;
+          if (Array.isArray(comps)) {
+            for (const c of comps) {
+              const cid = c?.productId?._id?.toString() || c?.productId?.toString();
+              if (cid && mongoose.Types.ObjectId.isValid(cid)) {
+                componentProductIds.add(cid);
+              }
             }
           }
         }
       }
-    }
-    const productTitleMap = new Map<string, string>();
-    if (componentProductIds.size > 0) {
-      const compProds = await productsModel
-        .find({ _id: { $in: Array.from(componentProductIds) } })
-        .select("_id title")
-        .lean();
-      for (const prod of compProds as any[]) {
-        productTitleMap.set(prod._id.toString(), prod.title || "Linked Product");
+      const productTitleMap = new Map<string, string>();
+      if (componentProductIds.size > 0) {
+        const compProds = await productsModel
+          .find({ _id: { $in: Array.from(componentProductIds) } })
+          .select("_id title")
+          .lean();
+        for (const prod of compProds as any[]) {
+          productTitleMap.set(prod._id.toString(), prod.title || "Linked Product");
+        }
       }
-    }
 
-    const subOrders = Object.values(groupedSubs).map((group) =>
-      formatSubsAsOrder(group, productTitleMap)
-    );
+      const subOrders = Object.values(groupedSubs).map((group) =>
+        formatSubsAsOrder(group, productTitleMap)
+      );
 
       const mappedOrders = orders.map((order: any) => {
         const obj = order.toObject ? order.toObject() : order;
         return {
           ...obj,
           paymentID: obj.orderID || "",
+          isSubscriptionOrder: false,
         };
       });
 
-      const combined = [...mappedOrders, ...subOrders].sort((a: any, b: any) => {
+      const combined = [
+        ...(orderType === "subscription" ? [] : mappedOrders),
+        ...(orderType === "standard" ? [] : subOrders),
+      ].sort((a: any, b: any) => {
         const dateA = new Date(a.createdAt || 0).getTime();
         const dateB = new Date(b.createdAt || 0).getTime();
         return dateB - dateA;
@@ -587,102 +592,109 @@ export async function GET(req: Request) {
   }
 
   try {
-    const standardOrders = await ordersModel
-      .find(filter)
-      .populate({
-        path: "appliedDiscount",
-        model: DiscountModel,
-        options: { strictPopulate: false },
-      })
-      .sort({ createdAt: -1 });
+    let mappedStandardOrders: any[] = [];
+    if (orderType !== "subscription") {
+      const standardOrders = await ordersModel
+        .find(filter)
+        .populate({
+          path: "appliedDiscount",
+          model: DiscountModel,
+          options: { strictPopulate: false },
+        })
+        .sort({ createdAt: -1 });
 
-    const mappedStandardOrders = standardOrders.map((order: any) => {
-      const obj = order.toObject ? order.toObject() : order;
-      return {
-        ...obj,
-        paymentID: obj.orderID || "",
-      };
-    });
+      mappedStandardOrders = standardOrders.map((order: any) => {
+        const obj = order.toObject ? order.toObject() : order;
+        return {
+          ...obj,
+          paymentID: obj.orderID || "",
+          isSubscriptionOrder: false,
+        };
+      });
+    }
 
-    const subscriptions = await subscriptionsModel
-      .find(subFilter)
-      .populate({
-        path: "packageID",
-        model: packageModel,
-        options: { strictPopulate: false },
-      })
-      .populate({
-        path: "appliedDiscount",
-        model: DiscountModel,
-        options: { strictPopulate: false },
-      })
-      .sort({ createdAt: -1 });
+    let subOrders: any[] = [];
+    if (orderType !== "standard") {
+      const subscriptions = await subscriptionsModel
+        .find(subFilter)
+        .populate({
+          path: "packageID",
+          model: packageModel,
+          options: { strictPopulate: false },
+        })
+        .populate({
+          path: "appliedDiscount",
+          model: DiscountModel,
+          options: { strictPopulate: false },
+        })
+        .sort({ createdAt: -1 });
 
-    const paymentSubscriptions = await subscriptionPaymentModel
-      .find(subFilter)
-      .populate({
-        path: "packageID",
-        model: packageModel,
-        options: { strictPopulate: false },
-      })
-      .populate({
-        path: "appliedDiscount",
-        model: DiscountModel,
-        options: { strictPopulate: false },
-      })
-      .sort({ createdAt: -1 });
+      const paymentSubscriptions = await subscriptionPaymentModel
+        .find(subFilter)
+        .populate({
+          path: "packageID",
+          model: packageModel,
+          options: { strictPopulate: false },
+        })
+        .populate({
+          path: "appliedDiscount",
+          model: DiscountModel,
+          options: { strictPopulate: false },
+        })
+        .sort({ createdAt: -1 });
 
-    const groupedSubs: { [paymentID: string]: any[] } = {};
-    const confirmedPaymentIDs = new Set<string>();
+      const groupedSubs: { [paymentID: string]: any[] } = {};
+      const confirmedPaymentIDs = new Set<string>();
 
-    subscriptions.forEach((sub) => {
-      const pId = sub.paymentID || sub._id.toString();
-      confirmedPaymentIDs.add(pId);
-      if (!groupedSubs[pId]) {
-        groupedSubs[pId] = [];
-      }
-      groupedSubs[pId].push(sub);
-    });
-
-    paymentSubscriptions.forEach((sub) => {
-      const pId = sub.paymentID || sub._id.toString();
-      if (!confirmedPaymentIDs.has(pId)) {
+      subscriptions.forEach((sub) => {
+        const pId = sub.paymentID || sub._id.toString();
+        confirmedPaymentIDs.add(pId);
         if (!groupedSubs[pId]) {
           groupedSubs[pId] = [];
         }
         groupedSubs[pId].push(sub);
-      }
-    });
+      });
 
-    // Preload product titles for package inventoryComponents in a single query
-    const componentProductIds = new Set<string>();
-    for (const group of Object.values(groupedSubs)) {
-      for (const sub of group) {
-        const comps = sub?.packageID?.inventoryComponents;
-        if (Array.isArray(comps)) {
-          for (const c of comps) {
-            const cid = c?.productId?._id?.toString() || c?.productId?.toString();
-            if (cid && mongoose.Types.ObjectId.isValid(cid)) {
-              componentProductIds.add(cid);
+      paymentSubscriptions.forEach((sub) => {
+        const pId = sub.paymentID || sub._id.toString();
+        if (!confirmedPaymentIDs.has(pId)) {
+          if (!groupedSubs[pId]) {
+            groupedSubs[pId] = [];
+          }
+          groupedSubs[pId].push(sub);
+        }
+      });
+
+      // Preload product titles for package inventoryComponents in a single query
+      const componentProductIds = new Set<string>();
+      for (const group of Object.values(groupedSubs)) {
+        for (const sub of group) {
+          const comps = sub?.packageID?.inventoryComponents;
+          if (Array.isArray(comps)) {
+            for (const c of comps) {
+              const cid = c?.productId?._id?.toString() || c?.productId?.toString();
+              if (cid && mongoose.Types.ObjectId.isValid(cid)) {
+                componentProductIds.add(cid);
+              }
             }
           }
         }
       }
-    }
-    const productTitleMap = new Map<string, string>();
-    if (componentProductIds.size > 0) {
-      const compProds = await productsModel
-        .find({ _id: { $in: Array.from(componentProductIds) } })
-        .select("_id title")
-        .lean();
-      for (const prod of compProds as any[]) {
-        productTitleMap.set(prod._id.toString(), prod.title || "Linked Product");
+      const productTitleMap = new Map<string, string>();
+      if (componentProductIds.size > 0) {
+        const compProds = await productsModel
+          .find({ _id: { $in: Array.from(componentProductIds) } })
+          .select("_id title")
+          .lean();
+        for (const prod of compProds as any[]) {
+          productTitleMap.set(prod._id.toString(), prod.title || "Linked Product");
+        }
       }
-    }
 
-    const subOrders = Object.values(groupedSubs).map((group) =>
-      formatSubsAsOrder(group, productTitleMap)
-    );
+      subOrders = Object.values(groupedSubs).map((group) =>
+        formatSubsAsOrder(group, productTitleMap)
+      );
+    }
 
     const allCombined = [...mappedStandardOrders, ...subOrders];
     allCombined.sort((a, b) => {
