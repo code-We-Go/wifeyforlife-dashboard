@@ -85,8 +85,8 @@ const OrdersPage = () => {
           <button
             onClick={() => setActiveTab("all")}
             className={`px-4 py-2 font-medium ${activeTab === "all"
-                ? "border-b-2 border-primary text-primary"
-                : "text-gray-500 hover:text-gray-700"
+              ? "border-b-2 border-primary text-primary"
+              : "text-gray-500 hover:text-gray-700"
               }`}
           >
             All Orders
@@ -94,8 +94,8 @@ const OrdersPage = () => {
           <button
             onClick={() => setActiveTab("card")}
             className={`px-4 py-2 font-medium ${activeTab === "card"
-                ? "border-b-2 border-primary text-primary"
-                : "text-gray-500 hover:text-gray-700"
+              ? "border-b-2 border-primary text-primary"
+              : "text-gray-500 hover:text-gray-700"
               }`}
           >
             Card (Paymob)
@@ -103,8 +103,8 @@ const OrdersPage = () => {
           <button
             onClick={() => setActiveTab("cash")}
             className={`px-4 py-2 font-medium ${activeTab === "cash"
-                ? "border-b-2 border-primary text-primary"
-                : "text-gray-500 hover:text-gray-700"
+              ? "border-b-2 border-primary text-primary"
+              : "text-gray-500 hover:text-gray-700"
               }`}
           >
             Cash
@@ -112,34 +112,34 @@ const OrdersPage = () => {
           <button
             onClick={() => setActiveTab("instapay")}
             className={`px-4 py-2 font-medium ${activeTab === "instapay"
-                ? "border-b-2 border-primary text-primary"
-                : "text-gray-500 hover:text-gray-700"
+              ? "border-b-2 border-primary text-primary"
+              : "text-gray-500 hover:text-gray-700"
               }`}
           >
             Instapay
           </button>
         </div>
 
-        <div className="mb-4 flex w-full flex-col items-center justify-between gap-4 md:flex-row">
+        <div className="mb-4 grid w-full grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <input
             type="text"
             placeholder="Search by order ID or customer name..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full rounded-md border border-gray-300 px-4 py-2 focus:outline-none focus:ring-2 focus:ring-accent md:w-64"
+            className="w-full rounded-md border border-gray-300 px-4 py-2 focus:outline-none focus:ring-2 focus:ring-accent"
           />
           <input
             type="text"
             placeholder="Search by discount code..."
             value={discountCode}
             onChange={(e) => setDiscountCode(e.target.value)}
-            className="w-full rounded-md border border-gray-300 px-4 py-2 focus:outline-none focus:ring-2 focus:ring-accent md:w-64"
+            className="w-full rounded-md border border-gray-300 px-4 py-2 focus:outline-none focus:ring-2 focus:ring-accent"
           />
           <input
             type="date"
             value={orderDate}
             onChange={(e) => setOrderDate(e.target.value)}
-            className="rounded-md border border-gray-300 px-4 py-2 focus:outline-none focus:ring-2 focus:ring-accent"
+            className="w-full rounded-md border border-gray-300 px-4 py-2 focus:outline-none focus:ring-2 focus:ring-accent"
           />
 
           <select
@@ -147,7 +147,7 @@ const OrdersPage = () => {
             onChange={(e) =>
               setOrderTypeFilter(e.target.value as "" | "subscription" | "standard")
             }
-            className="rounded-md border border-gray-300 px-4 py-2 focus:outline-none focus:ring-2 focus:ring-accent"
+            className="w-full rounded-md border border-gray-300 px-4 py-2 focus:outline-none focus:ring-2 focus:ring-accent"
           >
             <option value="">All Order Types</option>
             <option value="subscription">Subscription Orders</option>
@@ -157,7 +157,7 @@ const OrdersPage = () => {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-md border border-gray-300 px-4 py-2 focus:outline-none focus:ring-2 focus:ring-accent"
+            className="w-full rounded-md border border-gray-300 px-4 py-2 focus:outline-none focus:ring-2 focus:ring-accent"
           >
             <option value="">All Statuses</option>
             <option value="order_created">Order Created</option>
